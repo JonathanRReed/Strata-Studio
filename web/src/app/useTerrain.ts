@@ -6,7 +6,13 @@ import { classifyError, type GenerateStatus } from "./status.ts";
 
 const PREVIEW_TERRAIN_DEADLINE_MS = 25000;
 
-function describeTerrain(grid: ElevationGrid, bounds: GeoBounds): string {
+/** Whole metres. A depth that rounds to zero prints as "0", never "-0". */
+function wholeMetres(value: number): string {
+  const text = value.toFixed(0);
+  return text === "-0" ? "0" : text;
+}
+
+export function describeTerrain(grid: ElevationGrid, bounds: GeoBounds): string {
   let min = Infinity;
   let max = -Infinity;
   for (let i = 0; i < grid.data.length; i++) {
@@ -22,7 +28,7 @@ function describeTerrain(grid: ElevationGrid, bounds: GeoBounds): string {
   const range = max - min;
   const centerLat = ((bounds.north + bounds.south) / 2).toFixed(4);
   const centerLng = ((bounds.east + bounds.west) / 2).toFixed(4);
-  return `Elevation ${min.toFixed(0)}m – ${max.toFixed(0)}m (${range.toFixed(0)}m range) · ${centerLat}°, ${centerLng}°`;
+  return `Elevation ${wholeMetres(min)}m – ${wholeMetres(max)}m (${range.toFixed(0)}m range) · ${centerLat}°, ${centerLng}°`;
 }
 
 /** Terrain grid state plus the Generate flow (fetch, deadline, diagnostics). */
