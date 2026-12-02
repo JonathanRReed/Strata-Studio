@@ -15,7 +15,7 @@ import {
   contrastOver,
   type ColophonSpec,
 } from "./colophon.ts";
-import { composePosterTitle, renderSceneCanvas, sceneToSvg, type Scene } from "./scene.ts";
+import { composePosterTitle, renderSceneCanvas, sceneToSvg, waterRestoreAlpha, type Scene } from "./scene.ts";
 import { getExportDimensions, getPreviewDimensions } from "../app/aspect.ts";
 import { defaultStyleParams } from "../presets/stylePresets.ts";
 import { palettes } from "../presets/palettes.ts";
@@ -318,22 +318,73 @@ describe("poster lockup legibility", () => {
     const opaque = sceneToSvg(SCENE, params, palette, 512, 512, false, wet);
     expect(strokes(opaque)).toHaveLength(2);
     for (const stroke of strokes(opaque)) expect(stroke).not.toBe(paperRgb);
-    // Transparent: over water the halo is painted (the water stays), not erased.
+    // Transparent: over water the halo knocks the strokes out, then paints
+    // back only the water it took with them, before the scrim fades both.
     const transparent = sceneToSvg(SCENE, params, palette, 512, 512, true, wet);
-    const mask = /<mask id="strata-lockup-mask"[\s\S]*?<\/mask>/.exec(transparent)![0];
-    expect(mask).not.toContain('fill="none"');
-    expect(strokes(transparent.replace(mask, ""))).toHaveLength(2);
+    const lockup = /<mask id="strata-lockup-mask"[\s\S]*?<\/mask>/.exec(transparent)![0];
+    expect([...lockup.matchAll(/<text[^>]*fill="none" stroke="rgb\(0,0,0\)"/g)]).toHaveLength(2);
+    const scrimGroup = transparent.indexOf('mask="url(#strata-scrim-mask)"');
+    const lockupGroup = transparent.indexOf('<g mask="url(#strata-lockup-mask)">');
+    expect(scrimGroup).toBeGreaterThan(-1);
+    expect(lockupGroup).toBeGreaterThan(scrimGroup);
+    const body = transparent.slice(lockupGroup);
+    const painted = [...body.matchAll(/<text[^>]*fill="none" stroke="([^"]+)" stroke-opacity="([^"]+)"/g)];
+    expect(painted).toHaveLength(2);
+    for (const [, stroke, opacity] of painted) {
+      expect(stroke).not.toBe(paperRgb);
+      expect(Number(opacity)).toBeCloseTo(waterRestoreAlpha(1), 3);
+    }
+  });
+
+  test("transparent: a halo over water returns the water to its own alpha and knocks back the strokes", () => {
+    // Erase at the halo opacity, then paint the water back at waterRestoreAlpha.
+    const h = 0.9;
+    for (const a of [0.2, 0.38, 0.6, 1]) {
+      const k = waterRestoreAlpha(a);
+      const waterOnly = k + a * (1 - h) * (1 - k);
+      expect(waterOnly).toBeCloseTo(a, 6);
+      // A stroke at full alpha keeps at most a tenth of its alpha, as under a paper halo.
+      const strokeLeft = (1 - h) * (1 - k);
+      expect(strokeLeft).toBeLessThanOrEqual(1 - h + 1e-9);
+    }
+
+    const n = 64 * 64;
+    const ocean = new Float32Array(n).fill(0.6);
+    const zero = new Float32Array(n);
+    const wet: FeatureMasks = { width: 64, height: 64, building: zero, road: zero, water: ocean, ocean, lake: zero, river: zero, meta: meta({ credits: CREDITS }) };
+    const log: { method: string; args: unknown[]; op: string; style: unknown; alpha?: number }[] = [];
+    const ctx = canvasMock(1024, 1024, {}, log) as unknown as Record<string, unknown>;
+    const strokeText = ctx.strokeText as (...args: unknown[]) => void;
+    ctx.strokeText = (...args: unknown[]) => {
+      strokeText(...args);
+      log[log.length - 1].alpha = ctx.globalAlpha as number;
+    };
+    renderSceneCanvas(ctx as unknown as CanvasRenderingContext2D, SCENE, params, palette, 512, 512, true, wet);
+    const halos = log.filter((c) => c.method === "strokeText");
+    expect(halos.length).toBeGreaterThan(0);
+    // Each halo erases at the halo opacity, then repaints the water it took.
+    for (let i = 0; i < halos.length; i += 2) {
+      expect(halos[i]).toMatchObject({ op: "destination-out", alpha: h });
+      expect(halos[i + 1]).toMatchObject({ op: "source-over", style: expect.stringMatching(/^rgb\(/) });
+      expect(halos[i + 1].alpha).toBeCloseTo(waterRestoreAlpha(0.6), 6);
+    }
+    // The scrim fades the art and the restored water together, afterwards.
+    const scrim = log.findIndex((c) => c.method === "fillRect" && c.op === "destination-out");
+    expect(scrim).toBeGreaterThan(log.lastIndexOf(halos[halos.length - 1]));
   });
 
   test("transparent: the scrim and halos erase the art instead of painting a dark bar", () => {
     const svg = sceneToSvg(SCENE, params, palette, 512, 512, true, masks({ credits: CREDITS }));
     expect(svg).toContain('<mask id="strata-lockup-mask"');
     expect(svg).toContain('mask="url(#strata-lockup-mask)"');
+    expect(svg).toContain('mask="url(#strata-scrim-mask)"');
     expect(svg).not.toContain('fill="url(#strata-poster-scrim)"');
-    // Only the mask carries the scrim and the halos.
-    const mask = /<mask id="strata-lockup-mask"[\s\S]*?<\/mask>/.exec(svg)![0];
-    expect(mask).toContain('fill="url(#strata-poster-scrim-mask)"');
-    expect(svg.replace(mask, "")).not.toMatch(/<text[^>]*fill="none"/);
+    // Only the masks carry the scrim and the halos.
+    const lockup = /<mask id="strata-lockup-mask"[\s\S]*?<\/mask>/.exec(svg)![0];
+    const scrimMask = /<mask id="strata-scrim-mask"[\s\S]*?<\/mask>/.exec(svg)![0];
+    expect(scrimMask).toContain('fill="url(#strata-poster-scrim-mask)"');
+    expect(lockup).toMatch(/<text[^>]*fill="none"/);
+    expect(svg.replace(lockup, "")).not.toMatch(/<text[^>]*fill="none"/);
 
     const log: { method: string; args: unknown[]; op: string; style: unknown }[] = [];
     renderSceneCanvas(canvasMock(1024, 1024, {}, log), SCENE, params, palette, 512, 512, true, masks({ credits: CREDITS }));
