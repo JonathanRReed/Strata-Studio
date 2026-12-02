@@ -20,6 +20,15 @@ The root development command supplies explicit localhost values:
 
 Local HTTP is accepted only for localhost/loopback. Production requires HTTPS.
 
+The committed proxy config keeps map features off, so a plain `dev:proxy` shows terrain without streets, buildings or water. See the proxy README for the two `--var` flags that turn them on locally.
+
+## Data and frame limits
+
+- Terrain: Tilezen scalar GeoTIFF tiles through the proxy's `/terrain-geotiff` route, derived from `VITE_TERRAIN_TILE_URL`. Not Terrarium PNG.
+- Streets, buildings and water: OpenFreeMap z14 vector tile snapshots through the proxy's `/map-features` route, derived from `VITE_OVERPASS_URL`. Raw `/overpass` is off in production and the client never calls public Overpass.
+- A frame loads map data only when it is at most 25 km², 25 km per edge and 16 z14 map tiles. Artwork exports need that data loaded; a larger frame previews terrain only.
+- Each Daily Strata place opens at a frame inside those limits (`daily` in `src/data/places.ts`, checked by `src/data/dailyFrames.test.ts`).
+
 ## Checks
 
 ```bash

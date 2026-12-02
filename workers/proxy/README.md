@@ -6,9 +6,13 @@ Hardened Cloudflare Worker for Strata Studio terrain tiles and bounded OpenStree
 
 | Route | Upstream | Successful cache policy |
 | --- | --- | --- |
-| `GET /terrain/{z}/{x}/{y}.png` | Mapzen/Tilezen Terrarium tiles on AWS Open Data | 30 days at the edge, one day in browsers; 404s cache for one hour |
-| `GET /overpass?south=40.7500&west=-73.9900&north=40.7600&east=-73.9800` | Fixed server-built query sent to `overpass-api.de`, then one Worker-side mirror retry | One day at the edge with one day stale-while-revalidate |
+| `GET /terrain-geotiff/{z}/{x}/{y}.tif` | Tilezen scalar GeoTIFF tiles on AWS Open Data. This is what the app uses. | 30 days at the edge, one day in browsers; 404s cache for one hour |
+| `GET /terrain/{z}/{x}/{y}.png` | Legacy Terrarium PNG tiles. Kept for old clients; the app does not request them. | Same as above |
+| `GET /map-features?south=40.7500&west=-73.9900&north=40.7600&east=-73.9800` | OpenFreeMap z14 vector tiles for the frame, at most 16 tiles, returned as one bounded snapshot bundle. The production source of streets, buildings and water. | One day at the edge with one day stale-while-revalidate |
+| `GET /overpass?south=40.7500&west=-73.9900&north=40.7600&east=-73.9800` | Fixed server-built query sent to `overpass-api.de`, then one Worker-side mirror retry. Off in production. | One day at the edge with one day stale-while-revalidate |
 | `GET /health` | none | `no-store` |
+
+`/map-features` and `/overpass` take the same canonical bbox and the same frame limits (25 km², 25 km per edge). `/map-features` also refuses frames that need more than 16 z14 tiles (`map_tile_budget`). It is on only when `MAP_TILES_ENABLED` and `OVERPASS_PROTECTION_STAGED` are both `true` and both managed rate-limit bindings are present, and it spends the same budget.
 
 `/overpass` does not accept Overpass QL. It accepts exactly `south`, `west`, `north`, and `east`, in that order, with four decimal places. Coordinates must be Web Mercator-safe, strictly ordered, at most 25 km², and no more than 25 km along either edge so thin polar strips cannot bypass the area bound. Aliases, duplicate/unknown parameters, alternate order, exponent notation, encoded punctuation, and noncanonical decimals are rejected. The Worker constructs the only permitted Overpass JSON program with a 15-second query timeout, a 16 MiB result cap, and the building, highway, water, waterway, coastline, and water-relation classes used by Strata Studio.
 
@@ -23,10 +27,13 @@ The committed `wrangler.jsonc` deliberately fails closed:
   "ALLOWED_ORIGINS": "http://localhost:5173",
   "TERRAIN_ENABLED": "true",
   "OVERPASS_ENABLED": "false",
+  "MAP_TILES_ENABLED": "false",
   "OVERPASS_PROTECTION_STAGED": "false",
   "BUILD_ID": "local"
 }
 ```
+
+Production runs with `MAP_TILES_ENABLED=true` and `OVERPASS_ENABLED=false`. To load real map data from a local `wrangler dev`, pass `--var MAP_TILES_ENABLED:true --var OVERPASS_PROTECTION_STAGED:true` and your local app origin in `ALLOWED_ORIGINS`; the rate-limit bindings are simulated locally.
 
 - `ALLOWED_ORIGINS` is a comma-separated list of exact HTTP(S) origins. Wildcards, paths, credentials, and prefix matching are not accepted. Production must replace the localhost value with the exact Pages/custom-domain origin; preview origins must be listed explicitly if needed.
 - `TERRAIN_ENABLED` and `OVERPASS_ENABLED` are emergency route switches. Only the literal value `true` enables a switch.
@@ -68,7 +75,7 @@ VITE_TERRAIN_TILE_URL=https://<proxy-origin>/terrain
 VITE_OVERPASS_URL=https://<proxy-origin>/overpass
 ```
 
-The terrain loader appends `/{z}/{x}/{y}.png`. The Overpass loader snaps nearby bounds, formats the four canonical parameters, and tries the proxy once. The browser keeps that attempt alive through the Worker's two bounded upstream attempts; if it still fails, the browser retains one bounded direct POST against a distinct provider under the same total operation deadline. It validates status, `Retry-After`, media type, JSON syntax, and the required `elements` array before converting or writing IndexedDB cache data.
+The client derives its real routes from them. Terrain comes from the sibling `/terrain-geotiff/{z}/{x}/{y}.tif`. Map geometry comes from the sibling `/map-features`: the browser snaps nearby bounds, formats the four canonical parameters and asks once per frame. It does not fall back to public Overpass. It validates the bundle and decodes the vector tiles itself, so the Worker spends no CPU on geometry. Exports stay blocked until that geometry has loaded.
 
 ## Develop and verify
 

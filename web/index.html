@@ -124,7 +124,7 @@
             "description": "Turn any place on Earth into poster art. Real terrain and OpenStreetMap data rendered as contours, ridgelines, waveforms, and flow fields. Free, in your browser, with no account.",
             "inLanguage": "en",
             "isAccessibleForFree": true,
-            "dateModified": "2026-10-05",
+            "dateModified": "2026-12-02",
             "creator": {
               "@type": "Person",
               "name": "Jonathan R. Reed",
@@ -157,17 +157,19 @@
           spot.
         </p>
         <p>
-          Frame any area on Earth and the poster is built from that exact place:
-          elevation from terrain tiles, plus optional buildings, roads, and
-          water from OpenStreetMap. Search for a place or drag the map to
-          compose, then shape the result with studio styles, palettes, seeds,
-          line density, feature influence, and animation controls.
+          Frame an area anywhere on Earth, up to 25 km² and 25 km on a side,
+          and the poster is built from that exact place: elevation from terrain
+          tiles, plus buildings, roads, and water from OpenStreetMap. Search for
+          a place or drag the map to compose, then shape the result with studio
+          styles, palettes, seeds, line density, feature influence, and
+          animation controls. A new place is waiting each day as the Daily
+          Strata piece.
         </p>
         <ul>
           <li>
-            Three data sources: Terrarium elevation tiles from the AWS
-            elevation-tiles-prod archive, buildings, roads, and water from
-            OpenStreetMap through Overpass, and place search from Nominatim.
+            Three data sources: Tilezen scalar GeoTIFF elevation tiles from AWS
+            Open Data, buildings, roads, and water from OpenStreetMap as
+            OpenFreeMap vector tile snapshots, and place search from Nominatim.
           </li>
           <li>
             16 styles. 7 classic (Contour, Ridge, Flow, Blueprint, Woodcut,
@@ -179,7 +181,9 @@
           <li>
             Export a PNG at 1024, 2048 (300 DPI), or 3000 px (250 DPI, about 12
             inches on the long edge), an SVG that pen plotters and print shops
-            read directly, or a 24 frame loop as GIF, APNG, or WEBM.
+            read directly, or a 24 frame loop as GIF, APNG, or WEBM. Exports
+            wait until the frame's map data has loaded, and the credits print
+            along the bottom edge.
           </li>
           <li>
             Every composition is encoded in the page URL, so a result you like

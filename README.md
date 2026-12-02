@@ -1,6 +1,16 @@
 # Strata Studio
 
-Turn terrain and OpenStreetMap features into poster art in the browser. Cloudflare Pages serves the Vite app; a separate `strata-proxy` Worker handles terrain, bounded Overpass queries, and health checks.
+Strata Studio turns a real place into poster art. Frame a spot on the map and it draws the real terrain and streets there as contours, ridgelines or waveforms, right in your browser. A new place is waiting each day.
+
+**Live:** [stratastudio.jonathanrreed.com](https://stratastudio.jonathanrreed.com/)
+
+![Santorini, the Daily Strata piece for 2 December 2026: contour lines climbing the caldera cliff, exported from the app at 1024 px](docs/images/santorini-daily-2026-12-02.png)
+
+The poster above is an unedited export: the caldera floor, the cliff and the Kameni islets, with the place, coordinates and elevation range set as a title block and the data credits along the bottom edge.
+
+## How it is built
+
+Cloudflare Pages serves the Vite app. A separate `strata-proxy` Worker serves terrain as scalar GeoTIFF tiles, streets, buildings and water as OpenFreeMap z14 vector tile snapshots (`/map-features`), and health checks. Raw Overpass is off in production.
 
 Root tooling, `web/`, and `workers/proxy/` are three independent Bun packages, not a workspace.
 
@@ -21,11 +31,13 @@ bun run dev:proxy
 bun run dev:web
 ```
 
-The web command points terrain and Overpass requests to `http://localhost:8787`. HTTP is allowed only for explicit localhost URLs outside production.
+The web command points terrain and map-data requests to `http://localhost:8787`. HTTP is allowed only for explicit localhost URLs outside production. The committed Worker config keeps map features off; [the proxy README](workers/proxy/README.md) has the two flags that turn them on locally.
 
 ## Data requests
 
-The browser loads app assets and `/og.png` from Pages, terrain and Overpass data through the proxy, its basemap from OpenFreeMap, and one-shot geocoding from Nominatim. The proxy fetches AWS Terrain Tiles and builds a fixed Overpass query from validated bounds.
+The browser loads app assets and `/og.png` from Pages, terrain and map geometry through the proxy, its basemap from OpenFreeMap, and one-shot geocoding from Nominatim. The proxy fetches Tilezen scalar GeoTIFF terrain from AWS Open Data (`/terrain-geotiff`) and bundles the OpenFreeMap z14 vector tiles that cover a frame (`/map-features`). The browser decodes the geometry itself.
+
+A frame loads map data only when it is at most 25 km², 25 km per edge and 16 z14 map tiles. Artwork exports wait for that data: a frame over the limits previews terrain but cannot export, which keeps an export from silently missing its streets and water. Every Daily Strata place opens inside the limits.
 
 Production builds require explicit HTTPS app, terrain, and Overpass URLs. `web/scripts/assert-proxy-first.ts` checks that both proxy routes share one origin, appear in compiled JavaScript and `build-info.json`, and use the branded canonical origin `https://stratastudio.jonathanrreed.com/` in metadata.
 
@@ -34,8 +46,8 @@ Production builds require explicit HTTPS app, terrain, and Overpass URLs. `web/s
 | Required variable | Value |
 | --- | --- |
 | `VITE_APP_ORIGIN` | Deployment origin without path, query, credentials, or hash. Canonical metadata still uses the branded origin. |
-| `VITE_TERRAIN_TILE_URL` | Full proxy `/terrain` route; the client appends `/{z}/{x}/{y}.png` |
-| `VITE_OVERPASS_URL` | Full proxy `/overpass` route; the client appends snapped bounds |
+| `VITE_TERRAIN_TILE_URL` | Full proxy `/terrain` route; the client requests the sibling `/terrain-geotiff/{z}/{x}/{y}.tif` |
+| `VITE_OVERPASS_URL` | Full proxy `/overpass` route; the client requests the sibling `/map-features` with snapped bounds |
 
 Supply values through the shell or Vite mode files such as `web/.env.production.local`. An empty shell value overrides the file and fails validation.
 
@@ -55,9 +67,9 @@ The Worker requires exact `ALLOWED_ORIGINS` and separate `TERRAIN_ENABLED` and `
 
 Both Overpass flags must be true and both managed rate-limit bindings must be present to enable the route. Stage and observe native enforcement and recovery before enabling either flag. The reviewed mechanism is Cloudflare Rate Limiting bindings, which protect the `workers.dev` endpoint directly. Limits are approximate per Cloudflare location, not strict worldwide quotas or isolate-local counters. See `workers/proxy/README.md` for the activation checklist.
 
-`/overpass` accepts only `south`, `west`, `north`, and `east` in canonical four-decimal form. It checks Mercator ranges, ordering, a 25 km² area cap, and 25 km edge caps, then constructs the fixed query server-side.
+`/overpass` and `/map-features` accept only `south`, `west`, `north`, and `east` in canonical four-decimal form. They check Mercator ranges, ordering, a 25 km² area cap, and 25 km edge caps; `/map-features` also caps a frame at 16 z14 tiles. `/map-features` shares the managed rate limits and needs `MAP_TILES_ENABLED` plus the protection attestation.
 
-The browser tries the proxy once. The Worker can try two upstreams; the browser retains one bounded attempt against a distinct direct provider within the same deadline. See [the proxy README](workers/proxy/README.md) for this fallback and the CORS, cache, error, log, and staging rules.
+In production the browser asks `/map-features` once per frame and never falls back to public Overpass. See [the proxy README](workers/proxy/README.md) for the CORS, cache, error, log, and staging rules.
 
 ## Verify
 
