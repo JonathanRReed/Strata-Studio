@@ -231,7 +231,7 @@ export function Stage({
   return (
     <main
       inert={backgroundInert ? true : undefined}
-      className="relative flex min-w-0 flex-1 flex-col"
+      className="relative flex min-w-0 flex-1 flex-col max-lg:min-h-0"
       style={{ backgroundColor: `color-mix(in srgb, ${wallColor} 6%, var(--color-ground))` }}
     >
       {/* Viewfinder — floating PiP at every size: ~120px locator bottom-left on
@@ -299,7 +299,7 @@ export function Stage({
           at the top-left, so the artboard claims the majority of the width. */}
       <div
         inert={mapExpanded ? true : undefined}
-        className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[144px] pt-12 max-lg:overflow-y-auto lg:h-auto lg:min-h-0 lg:flex-1 lg:pb-8 lg:pl-[200px] lg:pr-8 lg:pt-14 2xl:pl-10"
+        className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[144px] pt-12 max-lg:justify-start max-lg:overflow-y-auto lg:h-auto lg:min-h-0 lg:flex-1 lg:pb-8 lg:pl-[200px] lg:pr-8 lg:pt-14 2xl:pl-10"
       >
         {orientation && <OrientationCard {...orientation} />}
         {/* Status pill rail — top-center of the artwork area, so it never
