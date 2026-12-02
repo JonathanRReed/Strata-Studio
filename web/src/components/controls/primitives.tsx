@@ -49,7 +49,7 @@ export function InfoDot({
         type="button"
         aria-label={`${label} help`}
         aria-describedby={id}
-        className="instrument-label press relative flex h-5 w-5 cursor-help select-none items-center justify-center rounded-full border border-hairline-2 bg-surface-2 text-ink-muted before:absolute before:content-[''] pointer-coarse:before:-inset-x-[13px] pointer-coarse:before:-inset-y-[9px] hover:border-ink-muted hover:text-ink"
+        className="instrument-label press relative flex h-5 w-5 cursor-help select-none items-center justify-center rounded-full border border-hairline-2 bg-surface-2 text-ink-muted before:absolute before:content-[''] pointer-coarse:before:-inset-x-[13px] pointer-coarse:before:-inset-y-[8px] hover:border-ink-muted hover:text-ink"
       >
         ?
       </button>
