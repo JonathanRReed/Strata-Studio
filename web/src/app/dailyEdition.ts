@@ -4,7 +4,7 @@
  * the number is a pure function of the date, on the same UTC day basis as
  * dailyPlace().
  */
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import type { AnimationMode, GeoBounds, StyleParams } from "../engine/types.ts";
 import { geoBoundsEquivalent } from "./stateSafety.ts";
 
@@ -82,14 +82,51 @@ export function isUntouchedDailyPiece(current: DailyPiece, daily: DailyPiece): b
 }
 
 /**
- * The edition for this session: true while the piece is untouched, and false
- * for good once it is not. Restoring a value or picking today's place again
- * does not bring the edition back; the piece became the visitor's.
+ * Where the session's edition stands. "boot" is the piece exactly as the app
+ * opened it; "bumped" is that piece after the app's own influence bump (map
+ * features arriving), and from then on only that state is the edition;
+ * "ended" is for good.
  */
-export function useDailyEditionLatch(untouched: boolean): boolean {
-  const [ended, setEnded] = useState(false);
+export type EditionStage = "boot" | "bumped" | "ended";
+
+/**
+ * The next stage for the composition on screen. `bumped` is the boot piece
+ * with the automatic influence bump applied, or null when that style gets no
+ * bump. Once the app has bumped the piece, the unbumped boot state is a
+ * visitor's edit (re-applying the preset produces it), not the edition.
+ */
+export function nextEditionStage(
+  stage: EditionStage,
+  current: DailyPiece,
+  daily: DailyPiece,
+  bumped: DailyPiece | null,
+): EditionStage {
+  const isBumped = !!bumped && isUntouchedDailyPiece(current, bumped);
+  if (stage === "boot") {
+    if (isUntouchedDailyPiece(current, daily)) return "boot";
+    return isBumped ? "bumped" : "ended";
+  }
+  if (stage === "bumped") return isBumped ? "bumped" : "ended";
+  return "ended";
+}
+
+/**
+ * The edition for this session: live while the composition is exactly the
+ * state the app produced on the daily boot, and ended for good once it is
+ * not. Restoring a value or picking today's place again does not bring it
+ * back. `end` is for visitor actions that can land on the same state, such as
+ * applying a preset: anything the visitor applies makes the piece theirs.
+ */
+export function useDailyEdition(
+  daily: DailyPiece | null,
+  bumped: DailyPiece | null,
+  current: DailyPiece,
+): { live: boolean; end: () => void } {
+  const [stage, setStage] = useState<EditionStage>(daily ? "boot" : "ended");
+  const next = daily ? nextEditionStage(stage, current, daily, bumped) : "ended";
   // Derived during render (React's "store information from previous renders"
   // pattern), so the latch holds from the very render that touched it.
-  if (!untouched && !ended) setEnded(true);
-  return untouched && !ended;
+  if (next !== stage) setStage(next);
+  const end = useCallback(() => setStage("ended"), []);
+  return { live: next !== "ended", end };
 }

@@ -26,8 +26,7 @@ import { dailyBootParams } from "./app/dailyBoot.ts";
 import { colophonCredits, colophonShortCredits, useExports } from "./app/useExports.ts";
 import {
   dailyEditionLine,
-  isUntouchedDailyPiece,
-  useDailyEditionLatch,
+  useDailyEdition,
   type DailyPiece,
 } from "./app/dailyEdition.ts";
 import type { ColophonSpec } from "./engine/colophon.ts";
@@ -173,13 +172,10 @@ export default function App() {
     return bump ? { ...dailyPiece, params: { ...dailyPiece.params, ...bump } } : null;
   }, [dailyPiece]);
   const current: DailyPiece = { placeId: activePlaceId, bounds, styleId, params };
-  // The automatic influence bump (features arriving) does not make it theirs.
-  // Once it is theirs it stays theirs for the session (latched).
-  const isDailyEdition = useDailyEditionLatch(
-    !!dailyPiece &&
-      (isUntouchedDailyPiece(current, dailyPiece) ||
-        (!!dailyPieceAfterBump && isUntouchedDailyPiece(current, dailyPieceAfterBump))),
-  );
+  // The app's own influence bump (features arriving) does not make it
+  // theirs; after it, only the bumped state is the edition. Once it is theirs
+  // it stays theirs for the session (latched).
+  const { live: isDailyEdition, end: endDailyEdition } = useDailyEdition(dailyPiece, dailyPieceAfterBump, current);
   const editionLine = isDailyEdition ? dailyEditionLine(boot.today) : null;
   const colophon = useMemo<ColophonSpec>(
     () => ({
@@ -450,8 +446,10 @@ export default function App() {
       // A preset is a fresh composition baseline: re-arm the influence bump
       // (unless the share URL pinned influence values for this session).
       influenceBumpedRef.current = boot.urlLocksInfluence;
+      // The visitor applied it, even if it lands on the daily piece's values.
+      endDailyEdition();
     },
-    [boot.urlLocksInfluence, setParams],
+    [boot.urlLocksInfluence, endDailyEdition, setParams],
   );
 
   /** Curated place chosen (chip strip or Surprise Me): apply its preset and

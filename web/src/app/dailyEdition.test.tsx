@@ -5,9 +5,12 @@ import {
   dailyEditionLine,
   dailyEditionNumber,
   isUntouchedDailyPiece,
-  useDailyEditionLatch,
+  nextEditionStage,
+  useDailyEdition,
   type DailyPiece,
 } from "./dailyEdition.ts";
+import { computeInfluenceBump } from "./autopilot.ts";
+import { getStyle } from "../studios/registry.ts";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,37 +95,91 @@ describe("still the daily piece", () => {
 });
 
 describe("the edition is latched for the session", () => {
-  function Probe({ untouched, seen }: { untouched: boolean; seen: boolean[] }) {
-    seen.push(useDailyEditionLatch(untouched));
+  const preset = presets.find((p) => p.id === "atlas")!;
+  const daily: DailyPiece = {
+    placeId: "santorini",
+    bounds: { west: 25.4056, east: 25.4344, north: 36.4116, south: 36.3884 },
+    styleId: preset.styleId,
+    params: { ...applyPreset(preset, defaultStyleParams), label: "Santorini", labelStyle: "poster" },
+  };
+  const bump = computeInfluenceBump(daily.params, getStyle(daily.styleId).controls)!;
+  const bumped: DailyPiece = { ...daily, params: { ...daily.params, ...bump } };
+  const nudged: DailyPiece = { ...daily, params: { ...daily.params, spacing: daily.params.spacing + 1 } };
+
+  type Handle = { live: boolean; end: () => void };
+  function Probe({ current, seen }: { current: DailyPiece; seen: Handle[] }) {
+    seen.push(useDailyEdition(daily, bumped, current));
     return null;
   }
-  const settle = (renderer: ReactTestRenderer, untouched: boolean, seen: boolean[]) =>
-    act(() => renderer.update(<Probe untouched={untouched} seen={seen} />));
-
-  test("restoring the value, or picking today's place again, does not bring it back", () => {
-    const seen: boolean[] = [];
+  const mount = (seen: Handle[]) => {
     let renderer!: ReactTestRenderer;
     act(() => {
-      renderer = create(<Probe untouched seen={seen} />);
+      renderer = create(<Probe current={daily} seen={seen} />);
     });
-    expect(seen.at(-1)).toBe(true);
-    settle(renderer, false, seen); // the visitor nudges a slider
-    expect(seen.at(-1)).toBe(false);
-    settle(renderer, true, seen); // and puts it back, or clicks today's chip
-    expect(seen.at(-1)).toBe(false);
-    settle(renderer, true, seen);
-    expect(seen.at(-1)).toBe(false);
+    return renderer;
+  };
+  const settle = (renderer: ReactTestRenderer, current: DailyPiece, seen: Handle[]) =>
+    act(() => renderer.update(<Probe current={current} seen={seen} />));
+
+  test("Santorini's Atlas piece gets an automatic bump", () => {
+    expect(Object.keys(bump).length).toBeGreaterThan(0);
+  });
+
+  test("restoring the value, or picking today's place again, does not bring it back", () => {
+    const seen: Handle[] = [];
+    const renderer = mount(seen);
+    expect(seen.at(-1)!.live).toBe(true);
+    settle(renderer, nudged, seen); // the visitor nudges a slider
+    expect(seen.at(-1)!.live).toBe(false);
+    settle(renderer, daily, seen); // and puts it back, or clicks today's chip
+    expect(seen.at(-1)!.live).toBe(false);
+    settle(renderer, bumped, seen);
+    expect(seen.at(-1)!.live).toBe(false);
+    act(() => renderer.unmount());
+  });
+
+  test("the app's own bump keeps it; re-applying the preset after the bump ends it", () => {
+    const seen: Handle[] = [];
+    const renderer = mount(seen);
+    settle(renderer, bumped, seen); // map features arrive
+    expect(seen.at(-1)!.live).toBe(true);
+    settle(renderer, bumped, seen);
+    expect(seen.at(-1)!.live).toBe(true);
+    settle(renderer, daily, seen); // the visitor picks Atlas again: unbumped
+    expect(seen.at(-1)!.live).toBe(false);
+    settle(renderer, bumped, seen); // and the bump comes back
+    expect(seen.at(-1)!.live).toBe(false);
+    act(() => renderer.unmount());
+  });
+
+  test("a preset the visitor applies ends it even when nothing changes", () => {
+    const seen: Handle[] = [];
+    const renderer = mount(seen);
+    act(() => seen.at(-1)!.end()); // Atlas again, before features arrive
+    expect(seen.at(-1)!.live).toBe(false);
+    settle(renderer, bumped, seen);
+    expect(seen.at(-1)!.live).toBe(false);
     act(() => renderer.unmount());
   });
 
   test("an untouched session keeps it", () => {
-    const seen: boolean[] = [];
-    let renderer!: ReactTestRenderer;
-    act(() => {
-      renderer = create(<Probe untouched seen={seen} />);
-    });
-    settle(renderer, true, seen);
-    expect(seen.every(Boolean)).toBe(true);
+    const seen: Handle[] = [];
+    const renderer = mount(seen);
+    settle(renderer, daily, seen);
+    settle(renderer, bumped, seen);
+    expect(seen.every((handle) => handle.live)).toBe(true);
     act(() => renderer.unmount());
+  });
+
+  test("stages: only the state the app produced counts", () => {
+    expect(nextEditionStage("boot", daily, daily, bumped)).toBe("boot");
+    expect(nextEditionStage("boot", bumped, daily, bumped)).toBe("bumped");
+    expect(nextEditionStage("boot", nudged, daily, bumped)).toBe("ended");
+    expect(nextEditionStage("bumped", bumped, daily, bumped)).toBe("bumped");
+    expect(nextEditionStage("bumped", daily, daily, bumped)).toBe("ended");
+    expect(nextEditionStage("ended", daily, daily, bumped)).toBe("ended");
+    // A style with no bump: only the boot state counts.
+    expect(nextEditionStage("boot", daily, daily, null)).toBe("boot");
+    expect(nextEditionStage("boot", bumped, daily, null)).toBe("ended");
   });
 });
