@@ -244,3 +244,34 @@ describe("useAutoLabel races and provenance", () => {
     act(() => renderer.unmount());
   });
 });
+
+describe("curated boot names", () => {
+  function CuratedProbe({ terrain, geocoder, onLabel }: { terrain: ElevationGrid; geocoder: Geocoder; onLabel: (name: string) => void }) {
+    useAutoLabel({
+      grid: terrain,
+      label: "Big Sur",
+      initialCuratedName: "Big Sur",
+      initialCuratedCenter: [-121.83, 36.265],
+      onAutoLabel: onLabel,
+      reverseGeocode: geocoder,
+    });
+    return null;
+  }
+
+  test("a curated centre on a rounding edge keeps its name (no reverse geocode)", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Monterey County";
+    };
+    const labels: string[] = [];
+    // The settled grid centre lands a hair below 36.265, which rounds to the
+    // neighbouring 0.01° cell.
+    const settled = grid({ west: -121.8543, east: -121.8057, north: 36.2846, south: 36.24538 });
+    await act(async () => {
+      create(<CuratedProbe terrain={settled} geocoder={geocoder} onLabel={(name) => labels.push(name)} />);
+    });
+    expect(geocodes).toBe(0);
+    expect(labels.filter((name) => name !== "Big Sur")).toEqual([]);
+  });
+});

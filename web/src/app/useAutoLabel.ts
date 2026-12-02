@@ -24,6 +24,9 @@ function normalizeResolvedLabel(name: string): string {
  * Every transition aborts prior work; late completions must still match the
  * active center key, and user-authored labels are never overwritten.
  */
+/** Half a cache cell (0.01°): a settle this close to a curated centre is that place. */
+const CURATED_CENTER_TOLERANCE = 0.005;
+
 export function useAutoLabel({
   grid,
   label,
@@ -46,12 +49,9 @@ export function useAutoLabel({
   // App seeds a fresh curated boot with this same label, so provenance starts
   // as auto-authored rather than accidentally treating it as user text.
   const lastAutoRef = useRef<string | null>(initialName);
-  const pendingCuratedRef = useRef<{ name: string; key: string } | null>(
+  const pendingCuratedRef = useRef<{ name: string; center: [number, number] } | null>(
     initialName && initialCuratedCenter
-      ? {
-          name: initialName,
-          key: centerCacheKey(initialCuratedCenter[1], initialCuratedCenter[0]),
-        }
+      ? { name: initialName, center: initialCuratedCenter }
       : null,
   );
   // `null` is a negative geocode result. Map.has distinguishes it from a miss.
@@ -91,9 +91,7 @@ export function useAutoLabel({
     (rawName: string, center: [number, number]) => {
       abortActive();
       const name = normalizeResolvedLabel(rawName);
-      pendingCuratedRef.current = name
-        ? { name, key: centerCacheKey(center[1], center[0]) }
-        : null;
+      pendingCuratedRef.current = name ? { name, center } : null;
       if (name) apply(name);
     },
     [abortActive, apply],
@@ -114,7 +112,13 @@ export function useAutoLabel({
     const key = centerCacheKey(lat, lng);
     const pendingCurated = pendingCuratedRef.current;
     pendingCuratedRef.current = null;
-    if (pendingCurated?.key === key) {
+    // Compared by distance, not by the rounded cache key: a curated centre on
+    // a rounding edge (36.265, 12.335) must still match its own settle.
+    if (
+      pendingCurated &&
+      Math.abs(pendingCurated.center[1] - lat) < CURATED_CENTER_TOLERANCE &&
+      Math.abs(pendingCurated.center[0] - lng) < CURATED_CENTER_TOLERANCE
+    ) {
       apply(pendingCurated.name);
       return;
     }

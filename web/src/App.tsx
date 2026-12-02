@@ -34,7 +34,7 @@ import {
   firstRunPlace,
   urlLocksInfluence,
 } from "./app/autopilot.ts";
-import type { CuratedPlace } from "./data/places.ts";
+import { dailyFraming, type CuratedPlace } from "./data/places.ts";
 import {
   claimInitialGeneration,
   mapSelectionAcknowledgesFlyTo,
@@ -64,7 +64,11 @@ function readBootState() {
   const initialParams = preset
     ? applyPreset(preset, getStyle(preset.styleId).defaultParams)
     : url.params;
-  const selection = resolveBootSelection(url, place, initialParams.aspectRatio);
+  const selection = resolveBootSelection(
+    url,
+    place ? dailyFraming(place) : null,
+    initialParams.aspectRatio,
+  );
   return { url, place, preset, selection, urlLocksInfluence: urlLocksInfluence(search) };
 }
 
@@ -205,7 +209,9 @@ export default function App() {
     grid: terrain.grid,
     label: params.label,
     initialCuratedName: boot.place?.name ?? null,
-    initialCuratedCenter: boot.place?.center ?? null,
+    // The daily piece may open at its own export-safe centre; that is where
+    // the curated name belongs.
+    initialCuratedCenter: boot.place ? boot.selection.center : null,
     onAutoLabel: handleAutoLabel,
   });
 
