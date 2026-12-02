@@ -27,13 +27,15 @@ export function OrientationCard({
     onCustomizeArtwork(event.currentTarget);
   };
 
-  // Below lg the card sits in the stage's flow, after the caption, so it
-  // never covers the caption line or the map locator. Its DOM position (first
-  // in the stage) keeps it first in focus order.
+  // Below lg the card sits in the stage's scrolling flow, just below the
+  // first screen (its top margin is the map locator's reserved band), so the
+  // artwork keeps its full width and the card never covers the caption or
+  // the locator. Its DOM position (first in the stage) keeps it first in
+  // focus order.
   return (
     <aside
       aria-labelledby="orientation-title"
-      className="enter-card relative z-20 order-last mt-3 w-full max-w-[24rem] shrink-0 rounded-sm border border-hairline-2 bg-surface p-4 shadow-[0_16px_48px_rgba(0,0,0,0.55)] lg:fixed lg:left-4 lg:top-4 lg:order-none lg:mt-0 lg:w-[22rem]"
+      className="enter-card relative z-20 order-last mt-[144px] w-full max-w-[24rem] shrink-0 rounded-sm border border-hairline-2 bg-surface p-4 shadow-[0_16px_48px_rgba(0,0,0,0.55)] lg:fixed lg:left-4 lg:top-4 lg:order-none lg:mt-0 lg:w-[22rem]"
     >
       <div className="flex items-start justify-between gap-3">
         <div>

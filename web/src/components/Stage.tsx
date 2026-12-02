@@ -299,7 +299,7 @@ export function Stage({
           at the top-left, so the artboard claims the majority of the width. */}
       <div
         inert={mapExpanded ? true : undefined}
-        className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[144px] pt-12 lg:h-auto lg:min-h-0 lg:flex-1 lg:pb-8 lg:pl-[200px] lg:pr-8 lg:pt-14 2xl:pl-10"
+        className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[144px] pt-12 max-lg:overflow-y-auto lg:h-auto lg:min-h-0 lg:flex-1 lg:pb-8 lg:pl-[200px] lg:pr-8 lg:pt-14 2xl:pl-10"
       >
         {orientation && <OrientationCard {...orientation} />}
         {/* Status pill rail — top-center of the artwork area, so it never
@@ -370,6 +370,11 @@ export function Stage({
             <p className="display text-[10px] tracking-[0.14em] text-ink-faint">STRATA</p>
           </div>
         )}
+        {/* Below lg the artwork, caption and hint keep the full stage height
+            they had before the arrival card existed (the art stays full
+            width); the card follows below the first screen and the stage
+            scrolls to it. At lg the wrapper dissolves. */}
+        <div className="flex w-full shrink-0 flex-col items-center justify-center max-lg:h-full lg:contents">
         <Artboard
           ref={canvasRef}
           aspectRatio={aspectRatio}
@@ -397,6 +402,7 @@ export function Stage({
         <p className="mt-2 text-center font-mono text-[11px] leading-snug text-ink-muted">
           Map pan and zoom apply automatically · outlined frame = exported area
         </p>
+        </div>
       </div>
     </main>
   );
