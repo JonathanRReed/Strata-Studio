@@ -231,17 +231,6 @@ const POSTER_META_OPACITY = 0.82;
 const POSTER_TITLE_HALO_EM = 0.24;
 const POSTER_META_HALO_EM = 0.7;
 const POSTER_HALO_OPACITY = 0.9;
-
-/**
- * On a transparent export a halo over water erases at POSTER_HALO_OPACITY,
- * which takes the water out with the strokes. Painting the water back at this
- * alpha returns a water-only pixel of alpha `a` to exactly `a`, so the halo
- * knocks back the strokes and leaves the water as it was.
- */
-export function waterRestoreAlpha(a: number): number {
-  if (a <= 0) return 0;
-  return (a * POSTER_HALO_OPACITY) / (1 - a * (1 - POSTER_HALO_OPACITY));
-}
 /** The scrim's ramp (offset, paper opacity), eased so its top never shows as an edge. */
 const POSTER_SCRIM_STOPS: [number, number][] = [
   [0, 0],
@@ -676,12 +665,7 @@ function underScrim(
   return water ? { rgb: water.rgb, alpha: water.alpha * (1 - scrimAlphaAt(C, y)) } : null;
 }
 
-/**
- * One halo per lockup line, with the colour it knocks back to (canvas and SVG
- * share this). Opaque halos are painted over the scrim, so their water is the
- * water as the scrim leaves it; transparent halos are knocked out before the
- * scrim fades the art, so theirs is the water as drawn.
- */
+/** One halo per lockup line, with the colour it knocks back to (canvas and SVG share this). */
 function posterHalos(
   C: PosterComposition,
   masks: FeatureMasks | undefined,
@@ -689,12 +673,7 @@ function posterHalos(
   width: number,
   height: number,
   rotation: number,
-  transparent: boolean,
 ): PosterHalo[] {
-  const waterAt = (box: Parameters<typeof haloWaterColor>[2], y: number) => {
-    const water = haloWaterColor(masks, palette, box, width, height, rotation);
-    return transparent ? water : underScrim(water, C, y);
-  };
   const halos: PosterHalo[] = C.titleLines.map((line) => ({
     text: line.text,
     baseline: line.baseline,
@@ -705,7 +684,7 @@ function posterHalos(
     family: POSTER_TITLE_FAMILY,
     weight: POSTER_TITLE_FONT_WEIGHT,
     runs: haloRuns(line.text, C.cx, line.baseline, line.fontSize, line.tracking, glyphWidthEm, (box) =>
-      waterAt(box, line.baseline - line.fontSize * 0.35),
+      underScrim(haloWaterColor(masks, palette, box, width, height, rotation), C, line.baseline - line.fontSize * 0.35),
     ),
   }));
   if (C.meta) {
@@ -718,7 +697,7 @@ function posterHalos(
       lineWidth: C.meta.fontSize * POSTER_META_HALO_EM,
       family: POSTER_META_FAMILY,
       runs: haloRuns(C.meta.text, C.cx, C.meta.baseline, C.meta.fontSize, C.meta.tracking, () => 0.6, (box) =>
-        waterAt(box, C.meta!.baseline - C.meta!.fontSize * 0.35),
+        underScrim(haloWaterColor(masks, palette, box, width, height, rotation), C, C.meta!.baseline - C.meta!.fontSize * 0.35),
       ),
     });
   }
@@ -761,41 +740,35 @@ function drawPosterTitleBlock(
     ctx.fillStyle = scrim;
     ctx.fillRect(0, C.scrimTop, width, C.scrimHeight);
   };
-  // Opaque: paint the halos over the scrimmed art. Transparent: knock the
-  // halos out of the art first, then let the scrim fade everything evenly, so
-  // water under a halo fades exactly as the water beside it.
+  // Opaque: paint the halos over the scrimmed art. Transparent: the halos
+  // first, then the scrim fades everything, as the SVG's masks do.
   if (!transparent) drawScrim();
 
   // Halos: the lockup knocked out of the strokes beneath it, back to paper
   // (erased, on a transparent export) or, over water, to the water colour.
   ctx.lineJoin = "round";
-  const haloPasses = (water: HaloRun["water"]): { op: GlobalCompositeOperation; style: string; alpha: number }[] => {
-    if (!water) {
-      return [{ op: transparent ? "destination-out" : "source-over", style: paper(1), alpha: POSTER_HALO_OPACITY }];
-    }
+  const haloPaint = (water: HaloRun["water"]): { op: GlobalCompositeOperation; style: string } => {
+    if (!water) return { op: transparent ? "destination-out" : "source-over", style: paper(1) };
     const [r, g, b] = water.rgb;
     const a = water.alpha;
     if (!transparent) {
       // The water as composited over the paper.
       const mixed = `rgb(${Math.round(r * a + bgRgb[0] * (1 - a))},${Math.round(g * a + bgRgb[1] * (1 - a))},${Math.round(b * a + bgRgb[2] * (1 - a))})`;
-      return [{ op: "source-over", style: mixed, alpha: POSTER_HALO_OPACITY }];
+      return { op: "source-over", style: mixed };
     }
-    // Knock the strokes back, then return only the water that was erased with
-    // them: the water reads at its own alpha again, never above it.
-    return [
-      { op: "destination-out", style: paper(1), alpha: POSTER_HALO_OPACITY },
-      { op: "source-over", style: `rgb(${r},${g},${b})`, alpha: waterRestoreAlpha(a) },
-    ];
+    // Recolour what is already drawn toward the water (source-atop): the
+    // strokes are knocked back and no pixel gains or loses alpha, so the
+    // water is never painted over itself.
+    return { op: "source-atop", style: `rgb(${r},${g},${b})` };
   };
   const strokeHalo = (water: HaloRun["water"], draw: () => void) => {
-    for (const pass of haloPasses(water)) {
-      ctx.globalCompositeOperation = pass.op;
-      ctx.strokeStyle = pass.style;
-      ctx.globalAlpha = pass.alpha;
-      draw();
-    }
+    const { op, style } = haloPaint(water);
+    ctx.globalCompositeOperation = op;
+    ctx.strokeStyle = style;
+    ctx.globalAlpha = POSTER_HALO_OPACITY;
+    draw();
   };
-  for (const halo of posterHalos(C, masks, palette, width, height, rotation, transparent)) {
+  for (const halo of posterHalos(C, masks, palette, width, height, rotation)) {
     ctx.font = halo.font;
     ctx.lineWidth = halo.lineWidth;
     if (halo.runs.length <= 1) {
@@ -1144,19 +1117,28 @@ function posterTitleSvg(
   const scrim = `<defs>${gradient}</defs>`;
   const scrimRect = `<rect x="0" y="${n(C.scrimTop)}" width="${n(width)}" height="${n(C.scrimHeight)}" fill="url(#${scrimId})"/>`;
   // Opaque: halos painted in paper, or over water in the water colour.
-  // Transparent: every halo is erased through the lockup mask, and over water
-  // the erased water alone is painted back (waterRestoreAlpha), all before the
-  // scrim mask fades the art and the restored water together.
+  // Transparent: halos over paper erase the art through the lockup mask.
+  // Halos over water follow the canvas's source-atop: the water colour is
+  // painted at the halo opacity, masked by the art's own alpha, so the
+  // strokes are recoloured toward the water and the water is never painted
+  // over itself or erased. (Exact where the water is opaque; a partly
+  // covered pixel, such as a shoreline's antialiased edge, gains a little
+  // alpha.) The scrim mask then fades it all.
   const paperHalos: string[] = [];
   const waterHalos: string[] = [];
+  // Transparent halos are stroked solid and take the halo opacity once, on
+  // their group: an SVG text stroke is composited glyph by glyph, so a
+  // per-stroke opacity would erase and paint twice where neighbouring
+  // glyphs' halos overlap (the canvas strokes the line as one shape).
+  const haloOpacity = transparent ? 1 : POSTER_HALO_OPACITY;
   const waterStroke = (water: NonNullable<HaloRun["water"]>) => {
     const [r, g, b] = water.rgb;
     const a = water.alpha;
     return transparent
-      ? { stroke: `rgb(${r},${g},${b})`, opacity: waterRestoreAlpha(a) }
+      ? { stroke: `rgb(${r},${g},${b})`, opacity: haloOpacity }
       : { stroke: `rgb(${Math.round(r * a + bgRgb[0] * (1 - a))},${Math.round(g * a + bgRgb[1] * (1 - a))},${Math.round(b * a + bgRgb[2] * (1 - a))})`, opacity: POSTER_HALO_OPACITY };
   };
-  for (const halo of posterHalos(C, masks, palette, width, height, rotation, transparent)) {
+  for (const halo of posterHalos(C, masks, palette, width, height, rotation)) {
     const weight = halo.weight ? ` font-weight="${halo.weight}"` : "";
     const open = (paint: string) =>
       `<text x="${n(C.cx + halo.tracking / 2)}" y="${n(halo.baseline)}" text-anchor="middle" font-family='${halo.family}'${weight} font-size="${n(halo.fontSize)}" letter-spacing="${n(halo.tracking)}" fill="none"${paint} stroke-width="${n(halo.lineWidth)}" stroke-linejoin="round">`;
@@ -1167,8 +1149,8 @@ function posterTitleSvg(
         const { stroke, opacity } = waterStroke(water);
         waterHalos.push(`${open(paint(stroke, opacity))}${escapeXml(halo.text)}</text>`);
       }
-      if (!water || transparent) {
-        paperHalos.push(`${open(paint(paper, POSTER_HALO_OPACITY))}${escapeXml(halo.text)}</text>`);
+      if (!water) {
+        paperHalos.push(`${open(paint(paper, haloOpacity))}${escapeXml(halo.text)}</text>`);
       }
       continue;
     }
@@ -1180,13 +1162,12 @@ function posterTitleSvg(
         .map((run) => {
           const own = side === "water" ? !!run.water : !run.water;
           if (!own) return `<tspan stroke="none">${escapeXml(run.text)}</tspan>`;
-          const { stroke, opacity } = run.water ? waterStroke(run.water) : { stroke: paper, opacity: POSTER_HALO_OPACITY };
+          const { stroke, opacity } = run.water ? waterStroke(run.water) : { stroke: paper, opacity: haloOpacity };
           return `<tspan${paint(stroke, opacity)}>${escapeXml(run.text)}</tspan>`;
         })
         .join("");
     if (transparent) {
-      // The whole line is knocked out; the water runs are painted back.
-      paperHalos.push(`${open(paint(paper, POSTER_HALO_OPACITY))}${escapeXml(halo.text)}</text>`);
+      paperHalos.push(`${open("")}${tspans("paper")}</text>`);
       waterHalos.push(`${open("")}${tspans("water")}</text>`);
     } else {
       paperHalos.push(`${open("")}${halo.runs
@@ -1200,9 +1181,13 @@ function posterTitleSvg(
   const parts = transparent ? [] : [scrim, scrimRect, ...paperHalos, ...waterHalos];
   const maskOf = (id: string, content: string) =>
     `<mask id="${id}" maskUnits="userSpaceOnUse" x="0" y="0" width="${n(width)}" height="${n(height)}"><rect x="0" y="0" width="${n(width)}" height="${n(height)}" fill="#fff"/>${content}</mask>`;
-  const artMask = transparent ? maskOf("strata-lockup-mask", paperHalos.join("")) : null;
-  const scrimMask = transparent ? `${gradient}${maskOf("strata-scrim-mask", scrimRect)}` : null;
-  const underScrim = transparent ? waterHalos.join("") : "";
+  const artMask = transparent ? maskOf("strata-lockup-mask", `<g opacity="${POSTER_HALO_OPACITY}">${paperHalos.join("")}</g>`) : null;
+  // The art's alpha, as a luminance mask: the art drawn in white.
+  const artAlpha = `<filter id="strata-alpha-white" color-interpolation-filters="sRGB"><feColorMatrix type="matrix" values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"/></filter><mask id="strata-art-alpha" maskUnits="userSpaceOnUse" x="0" y="0" width="${n(width)}" height="${n(height)}"><use href="#strata-art" filter="url(#strata-alpha-white)"/></mask>`;
+  const underScrim = transparent && waterHalos.length > 0
+    ? `<g mask="url(#strata-art-alpha)" opacity="${POSTER_HALO_OPACITY}">${waterHalos.join("")}</g>`
+    : "";
+  const scrimMaskDefs = transparent ? `${gradient}${maskOf("strata-scrim-mask", scrimRect)}${waterHalos.length > 0 ? artAlpha : ""}` : null;
   for (const line of C.titleLines) {
     parts.push(
       `<text x="${n(C.cx + line.tracking / 2)}" y="${n(line.baseline)}" text-anchor="middle" font-family='${POSTER_TITLE_FAMILY}' font-weight="${POSTER_TITLE_FONT_WEIGHT}" font-size="${n(line.fontSize)}" letter-spacing="${n(line.tracking)}" fill="${fg}" opacity="${POSTER_TITLE_OPACITY}">${escapeXml(line.text)}</text>`,
@@ -1216,7 +1201,7 @@ function posterTitleSvg(
       `<text x="${n(C.cx + C.meta.tracking / 2)}" y="${n(C.meta.baseline)}" text-anchor="middle" font-family='${POSTER_META_FAMILY}' font-size="${n(C.meta.fontSize)}" letter-spacing="${n(C.meta.tracking)}" fill="${fg}" opacity="${POSTER_META_OPACITY}">${escapeXml(C.meta.text)}</text>`,
     );
   }
-  return { xml: `\n  ${parts.join("\n  ")}`, artMask, scrimMask, underScrim };
+  return { xml: `\n  ${parts.join("\n  ")}`, artMask, scrimMask: scrimMaskDefs, underScrim };
 }
 
 /** SVG twin of drawColophon. */
@@ -1364,19 +1349,20 @@ export function sceneToSvg(
   const preserve = exportSize ? ' preserveAspectRatio="none"' : "";
 
   // Transparent poster: the lockup mask knocks the halos out of the art, the
-  // erased water is painted back under them, and the scrim mask then fades
-  // both together, so the water under a halo matches the water beside it.
+  // water halos are added back within the art's own alpha (source-atop), and
+  // the scrim mask then fades both together.
   const scrimAttr = poster?.scrimMask ? ' mask="url(#strata-scrim-mask)"' : "";
   const artOpen = colophon || scrimAttr ? `<g${colophon ? ` clip-path="url(#${clipId})"` : ""}${scrimAttr}>` : "";
   const artClose = artOpen ? "</g>" : "";
   const lockupOpen = poster?.artMask ? '<g mask="url(#strata-lockup-mask)">' : "";
+  const artId = poster?.artMask ? ' id="strata-art"' : "";
   const lockupClose = lockupOpen ? `</g>${poster?.underScrim ?? ""}` : "";
   // Outside the grain filter, so the credits' checked contrast is what is delivered.
   const colophonXml = colophon ? colophonSvg(colophon, palette, width) : "";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="0 0 ${width} ${height}"${preserve}>
   ${defsXml}${grainOpen}${bgRect}
-  ${artOpen}${lockupOpen}<g${rotation}>
+  ${artOpen}${lockupOpen}<g${artId}${rotation}>
     ${paths}
   </g>${lockupClose}${artClose}${label}${grainClose}${colophonXml}
 </svg>`;

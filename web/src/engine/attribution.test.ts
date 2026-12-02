@@ -15,7 +15,7 @@ import {
   contrastOver,
   type ColophonSpec,
 } from "./colophon.ts";
-import { composePosterTitle, renderSceneCanvas, sceneToSvg, waterRestoreAlpha, type Scene } from "./scene.ts";
+import { composePosterTitle, renderSceneCanvas, sceneToSvg, type Scene } from "./scene.ts";
 import { getExportDimensions, getPreviewDimensions } from "../app/aspect.ts";
 import { defaultStyleParams } from "../presets/stylePresets.ts";
 import { palettes } from "../presets/palettes.ts";
@@ -318,36 +318,30 @@ describe("poster lockup legibility", () => {
     const opaque = sceneToSvg(SCENE, params, palette, 512, 512, false, wet);
     expect(strokes(opaque)).toHaveLength(2);
     for (const stroke of strokes(opaque)) expect(stroke).not.toBe(paperRgb);
-    // Transparent: over water the halo knocks the strokes out, then paints
-    // back only the water it took with them, before the scrim fades both.
+    // Transparent: over water the halo neither erases nor overpaints the
+    // water: the water colour is painted within the art's own alpha
+    // (source-atop), before the scrim fades both.
     const transparent = sceneToSvg(SCENE, params, palette, 512, 512, true, wet);
     const lockup = /<mask id="strata-lockup-mask"[\s\S]*?<\/mask>/.exec(transparent)![0];
-    expect([...lockup.matchAll(/<text[^>]*fill="none" stroke="rgb\(0,0,0\)"/g)]).toHaveLength(2);
+    expect(lockup).not.toMatch(/<text/);
     const scrimGroup = transparent.indexOf('mask="url(#strata-scrim-mask)"');
     const lockupGroup = transparent.indexOf('<g mask="url(#strata-lockup-mask)">');
     expect(scrimGroup).toBeGreaterThan(-1);
     expect(lockupGroup).toBeGreaterThan(scrimGroup);
     const body = transparent.slice(lockupGroup);
-    const painted = [...body.matchAll(/<text[^>]*fill="none" stroke="([^"]+)" stroke-opacity="([^"]+)"/g)];
+    expect(body).toContain('<g id="strata-art"');
+    const atop = /<g mask="url\(#strata-art-alpha\)" opacity="0.9">([\s\S]*?)<\/g>/.exec(body)![1];
+    const painted = [...atop.matchAll(/<text[^>]*fill="none" stroke="([^"]+)" stroke-opacity="([^"]+)"/g)];
     expect(painted).toHaveLength(2);
     for (const [, stroke, opacity] of painted) {
       expect(stroke).not.toBe(paperRgb);
-      expect(Number(opacity)).toBeCloseTo(waterRestoreAlpha(1), 3);
+      expect(Number(opacity)).toBe(1);
     }
+    const artAlpha = /<mask id="strata-art-alpha"[\s\S]*?<\/mask>/.exec(transparent)![0];
+    expect(artAlpha).toContain('<use href="#strata-art" filter="url(#strata-alpha-white)"/>');
   });
 
-  test("transparent: a halo over water returns the water to its own alpha and knocks back the strokes", () => {
-    // Erase at the halo opacity, then paint the water back at waterRestoreAlpha.
-    const h = 0.9;
-    for (const a of [0.2, 0.38, 0.6, 1]) {
-      const k = waterRestoreAlpha(a);
-      const waterOnly = k + a * (1 - h) * (1 - k);
-      expect(waterOnly).toBeCloseTo(a, 6);
-      // A stroke at full alpha keeps at most a tenth of its alpha, as under a paper halo.
-      const strokeLeft = (1 - h) * (1 - k);
-      expect(strokeLeft).toBeLessThanOrEqual(1 - h + 1e-9);
-    }
-
+  test("transparent canvas: a halo over water recolours the art toward the water and adds no alpha", () => {
     const n = 64 * 64;
     const ocean = new Float32Array(n).fill(0.6);
     const zero = new Float32Array(n);
@@ -362,13 +356,9 @@ describe("poster lockup legibility", () => {
     renderSceneCanvas(ctx as unknown as CanvasRenderingContext2D, SCENE, params, palette, 512, 512, true, wet);
     const halos = log.filter((c) => c.method === "strokeText");
     expect(halos.length).toBeGreaterThan(0);
-    // Each halo erases at the halo opacity, then repaints the water it took.
-    for (let i = 0; i < halos.length; i += 2) {
-      expect(halos[i]).toMatchObject({ op: "destination-out", alpha: h });
-      expect(halos[i + 1]).toMatchObject({ op: "source-over", style: expect.stringMatching(/^rgb\(/) });
-      expect(halos[i + 1].alpha).toBeCloseTo(waterRestoreAlpha(0.6), 6);
-    }
-    // The scrim fades the art and the restored water together, afterwards.
+    // source-atop keeps every pixel's alpha: no erase-and-repaint seams.
+    for (const halo of halos) expect(halo).toMatchObject({ op: "source-atop", alpha: 0.9, style: expect.stringMatching(/^rgb\(/) });
+    // The scrim fades the art and the recoloured water together, afterwards.
     const scrim = log.findIndex((c) => c.method === "fillRect" && c.op === "destination-out");
     expect(scrim).toBeGreaterThan(log.lastIndexOf(halos[halos.length - 1]));
   });
