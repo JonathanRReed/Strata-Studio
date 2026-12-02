@@ -22,9 +22,10 @@ export type CuratedPlace = {
   wantsFeatures?: boolean;
   /**
    * Export-safe framing for the Daily Strata boot only. Chips and Surprise Me
-   * keep `center`/`zoom`.
+   * keep `center`/`zoom`/`presetId`. A daily `presetId` is for a place whose
+   * own preset cannot read as terrain inside the frame limits.
    */
-  daily?: { center?: [number, number]; zoom: number };
+  daily?: { center?: [number, number]; zoom: number; presetId?: string };
 };
 
 export const CURATED_PLACES: CuratedPlace[] = [
@@ -125,7 +126,8 @@ export const CURATED_PLACES: CuratedPlace[] = [
     center: [13.75, 68.16],
     zoom: 10,
     presetId: "seismic-choir",
-    daily: { center: [13.85, 68.197], zoom: 11.25 },
+    // The wall itself: a 960 m mountain mass rising out of the sea.
+    daily: { center: [13.588, 68.23], zoom: 11.25 },
   },
   {
     id: "milford",
@@ -144,7 +146,10 @@ export const CURATED_PLACES: CuratedPlace[] = [
     center: [-6.98, 62.05],
     zoom: 10,
     presetId: "static-bloom",
-    daily: { zoom: 11.5 },
+    // Static Bloom draws vertical sonogram stripes even at the chip framing;
+    // inside the 16-tile limit (about 3 km here) only contours read as the
+    // islands: a terraced coast over grey sea.
+    daily: { center: [-7.011, 62.095], zoom: 11, presetId: "atlas" },
   },
   {
     id: "amalfi",
@@ -244,7 +249,9 @@ export const CURATED_PLACES: CuratedPlace[] = [
     center: [-3.98, 31.15],
     zoom: 11,
     presetId: "white-noise",
-    daily: { zoom: 11.25 },
+    // White Noise reads as static at any framing; waveform lines make the
+    // dunes slow waves.
+    daily: { zoom: 11.25, presetId: "signal-peak" },
   },
   {
     id: "landmannalaugar",

@@ -70,6 +70,13 @@ describe("Daily Strata frames are export-safe", () => {
     }
   });
 
+  test("a daily preset is daily-only: the chip keeps the place's own preset", () => {
+    for (const place of CURATED_PLACES.filter((p) => p.daily?.presetId)) {
+      expect(dailyBootParams(place)!.preset.id).toBe(place.daily!.presetId!);
+      expect(place.presetId).not.toBe(place.daily!.presetId);
+    }
+  });
+
   test("daily framing is daily-only: chips keep their own center and zoom", () => {
     const yosemite = CURATED_PLACES.find((place) => place.id === "yosemite")!;
     expect(yosemite.zoom).toBe(11);

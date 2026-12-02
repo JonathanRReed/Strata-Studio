@@ -9,7 +9,8 @@ import type { StyleParams } from "../engine/types.ts";
  * can switch the label back to plain). Null when the preset is unknown.
  */
 export function dailyBootParams(place: CuratedPlace): { preset: Preset; params: StyleParams } | null {
-  const preset = presets.find((p) => p.id === place.presetId);
+  const presetId = place.daily?.presetId ?? place.presetId;
+  const preset = presets.find((p) => p.id === presetId);
   if (!preset) return null;
   return {
     preset,
