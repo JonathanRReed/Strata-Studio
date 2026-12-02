@@ -32,10 +32,41 @@
  * The thresholds are fixed metres, so the same source pixels give the same
  * result at any frame latitude. Every decision reads a bounded neighbourhood
  * (DESPIKE_MARGIN samples), so a caller that supplies that margin around the
- * samples it reads gets the same values however the frame is tiled. At the
- * window's own edge (the world's edge, for that caller) an axis is tested
- * against the neighbour that exists rather than against the sample itself.
+ * samples it reads gets the same values however the frame is tiled.
+ *
+ * An axis counts only when both of its neighbours exist. At the window's own
+ * edge (the world's edge, for the terrain loader) and beside samples the
+ * caller marks missing with NaN (a neighbourhood tile that did not load), a
+ * one-sided comparison would call a real edge cliff a pit, so that axis is
+ * not tested and the repair it would need is skipped.
+ *
+ * The defect lives in detailed source data only. Surveyed at source zooms
+ * 7–14 (512 px tiles) over the places above plus Xiaozhai Tiankeng, the Black
+ * Canyon of the Gunnison and the Vikos Gorge, the signature fires on z13 and
+ * z14 tiles (Santorini, Manhattan) and on no z10–z12 tile; at z7–z9 it fires
+ * on real terrain (Himalayan gorges, submarine canyons off New York and
+ * Sagami Bay), because a pixel there is 150–1,200 m wide. See
+ * despikeAppliesAt for the cut-off.
  */
+
+/**
+ * The widest source pixel, in metres at the equator (its widest anywhere),
+ * that the repair runs on. A seed is more than GROSS_PIT_M below the samples
+ * one pixel away on both sides, so as real terrain it would be a shaft less
+ * than two pixels (40 m) across and over 400 m deep, walls steeper than 87°.
+ * The narrowest deep landforms are an order of magnitude wider: the Black
+ * Canyon's Narrows are about 330 m rim to rim, Xiaozhai Tiankeng about
+ * 500 m. At the next coarser zoom (38 m pixels) that margin halves, and no
+ * artifact was found there to justify it.
+ */
+export const DESPIKE_MAX_PIXEL_M = 20;
+/** Equatorial circumference, the width of the projected world in metres. */
+const WORLD_M = 40_075_016.686;
+
+/** Whether source samples at this zoom and tile size are fine enough to repair. */
+export function despikeAppliesAt(zoom: number, tileSize: number): boolean {
+  return WORLD_M / (tileSize * 2 ** zoom) <= DESPIKE_MAX_PIXEL_M;
+}
 
 /** A seed's depth below both neighbours, in metres (artifact cores: ≥ 600). */
 export const GROSS_PIT_M = 400;
@@ -58,8 +89,10 @@ const AXES: [number, number][] = [[1, 0], [0, 1], [1, 1], [1, -1]];
 
 /**
  * Returns `values` (row-major, `width`×`height`) with defect samples replaced.
- * When nothing is replaced the input array itself is returned. Decisions read
- * the original samples only, so the result does not depend on scan order.
+ * NaN marks a sample the caller does not have; it is never a neighbour and is
+ * returned as NaN. When nothing is replaced the input array itself is
+ * returned. Decisions read the original samples only, so the result does not
+ * depend on scan order.
  */
 export function despikeTerrainWindow(
   values: Float32Array,
@@ -68,23 +101,19 @@ export function despikeTerrainWindow(
 ): { data: Float32Array; replaced: number } {
   const inside = (x: number, y: number) => x >= 0 && y >= 0 && x < width && y < height;
   /**
-   * Axes on which the sample is more than `depth` below its neighbours. At
-   * the window's edge an axis is tested against the one neighbour that
-   * exists, and an axis with none is not tested.
+   * Axes on which the sample is more than `depth` below both neighbours. An
+   * axis with a neighbour outside the window or missing (NaN) is not tested:
+   * NaN fails every comparison.
    */
-  const pitAxes = (x: number, y: number, depth: number): { pits: number; tested: number } => {
+  const pitAxes = (x: number, y: number, depth: number): number => {
     const value = values[y * width + x];
     let pits = 0;
-    let tested = 0;
     for (const [dx, dy] of AXES) {
-      let floor = Infinity;
-      if (inside(x - dx, y - dy)) floor = values[(y - dy) * width + x - dx];
-      if (inside(x + dx, y + dy)) floor = Math.min(floor, values[(y + dy) * width + x + dx]);
-      if (floor === Infinity) continue;
-      tested++;
+      if (!inside(x - dx, y - dy) || !inside(x + dx, y + dy)) continue;
+      const floor = Math.min(values[(y - dy) * width + x - dx], values[(y + dy) * width + x + dx]);
       if (value < floor - depth) pits++;
     }
-    return { pits, tested };
+    return pits;
   };
 
   const flagged = new Uint8Array(width * height);
@@ -98,8 +127,7 @@ export function despikeTerrainWindow(
     for (let x = 0; x < width; x++) {
       const i = y * width + x;
       if (edgeRow || x === 0 || x === width - 1) {
-        const { pits, tested } = pitAxes(x, y, GROSS_PIT_M);
-        if (tested > 0 && pits >= Math.min(SEED_AXES, tested)) seed(i);
+        if (pitAxes(x, y, GROSS_PIT_M) >= SEED_AXES) seed(i);
         continue;
       }
       // Interior fast path: this pass runs over every sample of the window.
@@ -125,7 +153,7 @@ export function despikeTerrainWindow(
           const x = cx + dx, y = cy + dy;
           if (!inside(x, y)) continue;
           const neighbour = y * width + x;
-          if (flagged[neighbour] || pitAxes(x, y, TAPER_PIT_M).pits < 1) continue;
+          if (flagged[neighbour] || pitAxes(x, y, TAPER_PIT_M) < 1) continue;
           flagged[neighbour] = 1;
           next.push(neighbour);
         }
@@ -144,7 +172,8 @@ export function despikeTerrainWindow(
     window.length = 0;
     for (let y = Math.max(0, cy - MEDIAN_RADIUS); y <= Math.min(height - 1, cy + MEDIAN_RADIUS); y++) {
       for (let x = Math.max(0, cx - MEDIAN_RADIUS); x <= Math.min(width - 1, cx + MEDIAN_RADIUS); x++) {
-        if (!flagged[y * width + x]) window.push(values[y * width + x]);
+        const value = values[y * width + x];
+        if (!flagged[y * width + x] && !Number.isNaN(value)) window.push(value);
       }
     }
     if (window.length === 0) continue;

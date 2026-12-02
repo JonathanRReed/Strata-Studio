@@ -6,7 +6,7 @@ import {
 } from "../engine/projection.ts";
 import type { ElevationGrid, GeoBounds } from "../engine/types.ts";
 import { getTile, setTile } from "./cache.ts";
-import { DESPIKE_MARGIN, despikeTerrainWindow } from "./terrainDespike.ts";
+import { DESPIKE_MARGIN, despikeAppliesAt, despikeTerrainWindow } from "./terrainDespike.ts";
 import {
   abortErrorFromSignal,
   AttemptBudget,
@@ -521,10 +521,15 @@ interface TileRange {
   maxX: number;
   minY: number;
   maxY: number;
+  /** Samples of artifact-filter neighbourhood around the frame (0 when it does not run). */
+  margin: number;
+  /** Every tile requested: the frame's plus the filter's neighbourhood. */
   minTx: number;
   maxTx: number;
   minTy: number;
   maxTy: number;
+  /** The tiles the frame's own samples need. */
+  frame: { minTx: number; maxTx: number; minTy: number; maxTy: number };
 }
 
 function computeTileRange(bounds: GeoBounds, dimensions: TerrainGridDimensions, tileSize = TILE_SIZE): TileRange {
@@ -543,6 +548,17 @@ function computeTileRange(bounds: GeoBounds, dimensions: TerrainGridDimensions, 
   const maxY = Math.max(northPx, southPx);
 
   const tileForPixel = (pixel: number) => Math.max(0, Math.min(2 ** zoom - 1, Math.floor(pixel / tileSize)));
+  // Scalar GeoTIFF samples are pixel-centered. The frame needs every integer
+  // sample read by bilinear interpolation, even just beyond the selected tile.
+  // Where the artifact filter runs it also reads a neighbourhood around them,
+  // so the filtered values do not depend on where the tile seams fall.
+  const margin = despikeAppliesAt(zoom, tileSize) ? DESPIKE_MARGIN : 0;
+  const frame = {
+    minTx: tileForPixel(Math.floor(minX - 0.5)),
+    maxTx: tileForPixel(Math.ceil(maxX - 0.5)),
+    minTy: tileForPixel(Math.floor(minY - 0.5)),
+    maxTy: tileForPixel(Math.ceil(maxY - 0.5)),
+  };
   return {
     normalized,
     zoom,
@@ -550,14 +566,12 @@ function computeTileRange(bounds: GeoBounds, dimensions: TerrainGridDimensions, 
     maxX,
     minY,
     maxY,
-    // Scalar GeoTIFF samples are pixel-centered. Include every integer sample
-    // needed by bilinear interpolation, even just beyond the selected tile,
-    // plus the neighbourhood the artifact filter reads around them, so the
-    // filtered values do not depend on where the tile seams fall.
-    minTx: tileForPixel(Math.floor(minX - 0.5) - DESPIKE_MARGIN),
-    maxTx: tileForPixel(Math.ceil(maxX - 0.5) + DESPIKE_MARGIN),
-    minTy: tileForPixel(Math.floor(minY - 0.5) - DESPIKE_MARGIN),
-    maxTy: tileForPixel(Math.ceil(maxY - 0.5) + DESPIKE_MARGIN),
+    margin,
+    minTx: tileForPixel(Math.floor(minX - 0.5) - margin),
+    maxTx: tileForPixel(Math.ceil(maxX - 0.5) + margin),
+    minTy: tileForPixel(Math.floor(minY - 0.5) - margin),
+    maxTy: tileForPixel(Math.ceil(maxY - 0.5) + margin),
+    frame,
   };
 }
 
@@ -621,24 +635,25 @@ export async function fetchTerrain(
     // tasks or shared loads.
     operation.throwIfAborted();
     const grid = normalizeGridDimensions(dimensions);
-    const { normalized, zoom, minX, maxX, minY, maxY, minTx, maxTx, minTy, maxTy } =
+    const { normalized, zoom, minX, maxX, minY, maxY, margin, minTx, maxTx, minTy, maxTy, frame } =
       computeTileRange(bounds, grid, tileSize);
 
     const tilesPerAxis = 2 ** zoom;
     const worldLastSample = tileSize * tilesPerAxis - 1;
     const tileCache = new Map<number, Float32Array>();
-    const tileKeys: { key: number; tx: number; ty: number }[] = [];
+    const tileKeys: { key: number; tx: number; ty: number; required: boolean }[] = [];
     let failedCount = 0;
     let firstFailure: unknown;
 
     for (let ty = minTy; ty <= maxTy; ty++) {
       for (let tx = minTx; tx <= maxTx; tx++) {
-        tileKeys.push({ key: ty * tilesPerAxis + tx, tx, ty });
+        const required = tx >= frame.minTx && tx <= frame.maxTx && ty >= frame.minTy && ty <= frame.maxTy;
+        tileKeys.push({ key: ty * tilesPerAxis + tx, tx, ty, required });
       }
     }
 
     const tileTasks = tileKeys.map(
-      ({ key, tx, ty }) =>
+      ({ key, tx, ty, required }) =>
         async () => {
           try {
             const data = await loader.getTileData(zoom, tx, ty, operation.signal);
@@ -647,9 +662,13 @@ export async function fetchTerrain(
             if (operation.signal.aborted) {
               throw abortErrorFromSignal(operation.signal);
             }
+            // A tile only the filter's neighbourhood reads is best effort:
+            // without it the frame still loads and the repairs that needed
+            // it are skipped. Never substitute zero elevations for a tile the
+            // frame itself reads.
+            if (!required) return;
             firstFailure ??= error;
             failedCount++;
-            // Never substitute zero elevations for missing source tiles.
           }
         },
     );
@@ -657,9 +676,10 @@ export async function fetchTerrain(
     await runWithConcurrency(tileTasks, MAX_CONCURRENCY);
 
     const totalTiles = tileKeys.length;
+    const frameTiles = tileKeys.filter((tile) => tile.required).length;
     options.onDiagnostics?.({ totalTiles, failedTiles: failedCount });
 
-    if (failedCount > 0 && failedCount === totalTiles) {
+    if (failedCount > 0 && failedCount === frameTiles) {
       throw new TerrainLoadError("All terrain tiles failed to load", firstFailure);
     }
 
@@ -670,28 +690,29 @@ export async function fetchTerrain(
 
     // GDAL/Tilezen registers sample (0,0) at world pixel center (.5,.5).
     // Clamp at the finite world's edges; latitude never wraps to another pole.
+    // A missing tile can only be a neighbourhood tile here (frame tiles
+    // failed above); its samples are NaN, which the filter never reads.
     const readTileSample = (x: number, y: number): number => {
       const tx = Math.floor(x / tileSize), ty = Math.floor(y / tileSize);
       const tile = tileCache.get(ty * tilesPerAxis + tx);
-      if (!tile) throw new Error("Required terrain interpolation tile is missing");
-      return tile[(y - ty * tileSize) * tileSize + x - tx * tileSize];
+      return tile ? tile[(y - ty * tileSize) * tileSize + x - tx * tileSize] : NaN;
     };
     // Copy the source samples the frame reads, plus the neighbourhood the
     // artifact filter reads around them (clamped only at the world's edge),
     // and clear raster artifacts before sampling, so the grid, its elevation
     // range and the caption describe real terrain.
     const clampWorld = (pixel: number) => Math.max(0, Math.min(worldLastSample, pixel));
-    const x0 = clampWorld(Math.floor(Math.max(0, minX - 0.5)) - DESPIKE_MARGIN);
-    const x1 = clampWorld(Math.ceil(Math.min(worldLastSample, maxX - 0.5)) + DESPIKE_MARGIN);
-    const y0 = clampWorld(Math.floor(Math.max(0, minY - 0.5)) - DESPIKE_MARGIN);
-    const y1 = clampWorld(Math.ceil(Math.min(worldLastSample, maxY - 0.5)) + DESPIKE_MARGIN);
+    const x0 = clampWorld(Math.floor(Math.max(0, minX - 0.5)) - margin);
+    const x1 = clampWorld(Math.ceil(Math.min(worldLastSample, maxX - 0.5)) + margin);
+    const y0 = clampWorld(Math.floor(Math.max(0, minY - 0.5)) - margin);
+    const y1 = clampWorld(Math.ceil(Math.min(worldLastSample, maxY - 0.5)) + margin);
     const windowWidth = x1 - x0 + 1;
     const windowHeight = y1 - y0 + 1;
     const source = new Float32Array(windowWidth * windowHeight);
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) source[(y - y0) * windowWidth + x - x0] = readTileSample(x, y);
     }
-    const { data: clean } = despikeTerrainWindow(source, windowWidth, windowHeight);
+    const clean = margin > 0 ? despikeTerrainWindow(source, windowWidth, windowHeight).data : source;
     const readSample = (x: number, y: number): number =>
       clean[(Math.min(y1, Math.max(y0, y)) - y0) * windowWidth + Math.min(x1, Math.max(x0, x)) - x0];
     for (let row = 0; row < grid.height; row++) {

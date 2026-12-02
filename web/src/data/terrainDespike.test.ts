@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import excerpt from "./fixtures/santorini-artifact-window.json";
-import { DESPIKE_MARGIN, despikeTerrainWindow } from "./terrainDespike.ts";
+import { DESPIKE_MARGIN, despikeAppliesAt, despikeTerrainWindow } from "./terrainDespike.ts";
 import { fetchTerrain } from "./terrainTiles.ts";
 import { pixelXToLng, pixelYToLat } from "../engine/projection.ts";
 
@@ -107,14 +107,51 @@ describe("terrain artifact removal", () => {
     expect(data[7 * 15 + 11]).toBeGreaterThan(0);
   });
 
-  test("an artifact on the window's first row or column is removed", () => {
-    // First row, first column, corner.
-    for (const index of [7, 7 * 15, 0]) {
+  test("an artifact one sample inside the window's edge is removed", () => {
+    // Second row, second column, next to the corner.
+    for (const index of [15 + 7, 7 * 15 + 1, 16]) {
       const field = gentle(15, 15);
       field[index] = -2500;
       const { data } = despikeTerrainWindow(field, 15, 15);
       expect(data[index]).toBeGreaterThan(0);
     }
+  });
+
+  test("on the window's edge (the world's edge) only axes with both neighbours count", () => {
+    // A real cliff at the edge: the first column sits 600 m below everything
+    // east of it. One-sided, it trips three axes; it has one full axis.
+    const cliff = gentle(15, 15);
+    for (let y = 0; y < 15; y++) cliff[y * 15] -= 600;
+    const edge = despikeTerrainWindow(cliff, 15, 15);
+    expect(edge.replaced).toBe(0);
+    expect(Array.from(edge.data)).toEqual(Array.from(cliff));
+    // A gross dot on the first row or column has at most one full axis too.
+    for (const index of [7, 7 * 15, 0]) {
+      const field = gentle(15, 15);
+      field[index] = -2500;
+      expect(despikeTerrainWindow(field, 15, 15).replaced).toBe(0);
+    }
+  });
+
+  test("missing (NaN) samples are never neighbours and are never filled", () => {
+    const field = gentle(15, 15);
+    for (let y = 0; y < 15; y++) for (let x = 0; x < 5; x++) field[y * 15 + x] = NaN;
+    field[7 * 15 + 5] = -2500; // beside the gap: one full axis, skipped
+    field[7 * 15 + 9] = -2500; // clear of it: repaired
+    const { data } = despikeTerrainWindow(field, 15, 15);
+    expect(data[7 * 15 + 5]).toBe(-2500);
+    expect(data[7 * 15 + 9]).toBeGreaterThan(0);
+    for (let y = 0; y < 15; y++) for (let x = 0; x < 5; x++) expect(data[y * 15 + x]).toBeNaN();
+  });
+
+  test("runs only where a source pixel is at most 20 m wide", () => {
+    // 512 px tiles: z12 is 19.1 m a pixel, z11 38.2 m. 256 px tiles: one zoom later.
+    expect(despikeAppliesAt(14, 512)).toBe(true);
+    expect(despikeAppliesAt(12, 512)).toBe(true);
+    expect(despikeAppliesAt(11, 512)).toBe(false);
+    expect(despikeAppliesAt(8, 512)).toBe(false);
+    expect(despikeAppliesAt(13, 256)).toBe(true);
+    expect(despikeAppliesAt(12, 256)).toBe(false);
   });
 
   test("every sample at least DESPIKE_MARGIN inside a window matches the full window", () => {
@@ -238,5 +275,95 @@ describe("fetchTerrain range describes the frame's real terrain", () => {
     const c = await read(TX * 512 + 90, seamY, TX * 512 + 149, seamY + 40);
     expect(c.tiles).toContain(`${TX}/${TY}`);
     expect(range(c.grid.data).min).toBeGreaterThan(-1);
+  });
+
+  /** One 512 px tile of gentle terrain at world tile (tx, ty). */
+  const gentleTile = (tx: number, ty: number) => {
+    const tile = new Float32Array(512 * 512);
+    for (let y = 0; y < 512; y++) {
+      for (let x = 0; x < 512; x++) {
+        tile[y * 512 + x] = 10 + 6 * Math.sin((tx * 512 + x) / 9) + 4 * Math.cos((ty * 512 + y) / 7);
+      }
+    }
+    return tile;
+  };
+
+  test("a neighbourhood tile that fails does not fail the frame; a frame tile still does", async () => {
+    const TX = 9000;
+    const TY = 6000;
+    const frameTile = gentleTile(TX + 1, TY);
+    frameTile[50 * 512] = -2500; // first column, beside the missing tile: skipped
+    frameTile[50 * 512 + 20] = -2500; // clear of it: repaired
+    const requested: string[] = [];
+    let haloFails = true;
+    const loader = {
+      tileSize: 512 as const,
+      getTileData: async (tz: number, x: number, y: number) => {
+        requested.push(`${x}/${y}`);
+        if (tz !== z) throw new Error(`unexpected zoom ${tz}`);
+        if (x === TX + 1 && y === TY) return frameTile;
+        if (haloFails) throw new Error("offline, and this tile was never cached");
+        return gentleTile(x, y);
+      },
+    };
+    const x0 = (TX + 1) * 512;
+    const y0 = TY * 512 + 30;
+    let diagnostics: { totalTiles: number; failedTiles: number } | undefined;
+    const grid = await fetchTerrain(pixelBounds(x0, y0, x0 + 39, y0 + 39), { width: 40, height: 40 }, undefined, {
+      tileLoader: loader,
+      onDiagnostics: (value) => {
+        diagnostics = value;
+      },
+    });
+    expect(requested).toContain(`${TX}/${TY}`);
+    expect(diagnostics).toEqual({ totalTiles: requested.length, failedTiles: 0 });
+    const at = (x: number, y: number) => grid.data[(y - y0) * grid.width + (x - x0)];
+    expect(at(x0, TY * 512 + 50)).toBe(-2500);
+    expect(at(x0 + 20, TY * 512 + 50)).toBeGreaterThan(0);
+    expect(grid.data.every((value) => Number.isFinite(value))).toBe(true);
+
+    // With the neighbourhood present the same pixel is repaired.
+    haloFails = false;
+    const full = await fetchTerrain(pixelBounds(x0, y0, x0 + 39, y0 + 39), { width: 40, height: 40 }, undefined, { tileLoader: loader });
+    expect(full.data[(TY * 512 + 50 - y0) * full.width]).toBeGreaterThan(0);
+
+    // A tile the frame itself reads still fails the load.
+    const frameMissing = {
+      tileSize: 512 as const,
+      getTileData: async (_tz: number, x: number, y: number) => {
+        if (x === TX + 1 && y === TY) throw new Error("connection reset");
+        return gentleTile(x, y);
+      },
+    };
+    await expect(
+      fetchTerrain(pixelBounds(x0, y0, x0 + 39, y0 + 39), { width: 40, height: 40 }, undefined, { tileLoader: frameMissing }),
+    ).rejects.toMatchObject({ kind: "all-tiles-failed" });
+  });
+
+  test("coarse source data is left as it is and fetches no neighbourhood tiles", async () => {
+    // At z11 a source pixel is 38 m: a one-pixel pit 600 m deep could be a
+    // real sinkhole or gorge, so it stays.
+    const z11 = 11;
+    const TX = 1000;
+    const TY = 700;
+    const tile = gentleTile(TX, TY);
+    tile[200 * 512 + 200] = -600;
+    const requested: string[] = [];
+    const loader = {
+      tileSize: 512 as const,
+      getTileData: async (tz: number, x: number, y: number) => {
+        requested.push(`${tz}/${x}/${y}`);
+        return tile;
+      },
+    };
+    const px = (p: number) => pixelXToLng(p / 2, z11);
+    const py = (p: number) => pixelYToLat(p / 2, z11);
+    const x0 = TX * 512 + 180;
+    const y0 = TY * 512 + 180;
+    const bounds = { west: px(x0 + 0.5), east: px(x0 + 40.5), north: py(y0 + 0.5), south: py(y0 + 40.5) };
+    // One grid sample every two source pixels, landing on the pit.
+    const grid = await fetchTerrain(bounds, { width: 21, height: 21 }, undefined, { tileLoader: loader });
+    expect(requested).toEqual([`${z11}/${TX}/${TY}`]);
+    expect(range(grid.data).min).toBeCloseTo(-600, 0);
   });
 });
