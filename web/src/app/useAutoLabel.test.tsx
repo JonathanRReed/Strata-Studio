@@ -318,15 +318,18 @@ describe("curated boot names", () => {
       return "Monterey County";
     };
     let release!: () => void;
+    const expose = (value: () => void) => {
+      release = value;
+    };
     function Releasable({ terrain }: { terrain: ElevationGrid }) {
-      release = useAutoLabel({
+      expose(useAutoLabel({
         grid: terrain,
         label: "Big Sur",
         initialCuratedName: "Big Sur",
         initialCuratedCenter: [-121.83, 36.265],
         onAutoLabel: () => {},
         reverseGeocode: geocoder,
-      }).releaseCuratedName;
+      }).releaseCuratedName);
       return null;
     }
     let renderer!: ReactTestRenderer;
