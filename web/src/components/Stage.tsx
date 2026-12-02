@@ -52,6 +52,7 @@ type Props = {
   orientation: {
     place: string;
     style: string;
+    edition?: string | null;
     onChoosePlace: (opener: HTMLElement) => void;
     onCustomizeArtwork: (opener: HTMLElement) => void;
     onDismiss: () => void;

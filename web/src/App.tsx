@@ -23,6 +23,11 @@ import { useOsmFeatures } from "./app/useOsmFeatures.ts";
 import { useArtworkRenderer } from "./app/useArtworkRenderer.ts";
 import { useAnimationLoop } from "./app/useAnimationLoop.ts";
 import { colophonCredits, useExports } from "./app/useExports.ts";
+import {
+  dailyEditionLine,
+  isUntouchedDailyPiece,
+  type DailyPiece,
+} from "./app/dailyEdition.ts";
 import type { ColophonSpec } from "./engine/colophon.ts";
 import { usePalettes } from "./app/usePalettes.ts";
 import { useEasterEggs } from "./app/useEasterEggs.ts";
@@ -60,7 +65,8 @@ import {
 function readBootState() {
   const search = window.location.search;
   const url = readInitialUrlState();
-  const place = firstRunPlace(search);
+  const today = new Date();
+  const place = firstRunPlace(search, today);
   const preset = place ? (presets.find((p) => p.id === place.presetId) ?? null) : null;
   // The daily piece opens as a finished poster; the visitor can switch back.
   const initialParams = preset
@@ -75,6 +81,7 @@ function readBootState() {
     url,
     place,
     preset,
+    today,
     initialParams,
     selection,
     urlLocksInfluence: urlLocksInfluence(search),
@@ -152,9 +159,29 @@ export default function App() {
   const { cancel: cancelOsm, fetchFeatures } = osm;
   const loadedFeatures = osm.status.phase === "done" ? osm.features : undefined;
 
+  // Daily Strata edition: the boot piece while it is untouched. Once the
+  // visitor changes the place, the framing or the style it is their piece.
+  // Shared links and restored compositions never start one.
+  const [dailyPiece] = useState<DailyPiece | null>(() =>
+    boot.place && dailyEditionLine(boot.today)
+      ? { placeId: boot.place.id, bounds: boot.selection.bounds, styleId, params }
+      : null,
+  );
+  const dailyPieceAfterBump = useMemo(() => {
+    if (!dailyPiece) return null;
+    const bump = computeInfluenceBump(dailyPiece.params, getStyle(dailyPiece.styleId).controls);
+    return bump ? { ...dailyPiece, params: { ...dailyPiece.params, ...bump } } : null;
+  }, [dailyPiece]);
+  const current: DailyPiece = { placeId: activePlaceId, bounds, styleId, params };
+  // The automatic influence bump (features arriving) does not make it theirs.
+  const isDailyEdition =
+    !!dailyPiece &&
+    (isUntouchedDailyPiece(current, dailyPiece) ||
+      (!!dailyPieceAfterBump && isUntouchedDailyPiece(current, dailyPieceAfterBump)));
+  const editionLine = isDailyEdition ? dailyEditionLine(boot.today) : null;
   const colophon = useMemo<ColophonSpec>(
-    () => ({ credits: colophonCredits(loadedFeatures) }),
-    [loadedFeatures],
+    () => ({ credits: colophonCredits(loadedFeatures), edition: editionLine }),
+    [loadedFeatures, editionLine],
   );
 
   const { previewInput, renderArtwork, notifyCanvasResized } = useArtworkRenderer({
@@ -695,6 +722,7 @@ export default function App() {
                   params.label ||
                   `${centerLat.toFixed(4)}, ${centerLng.toFixed(4)}`,
                 style: getStyle(styleId).name,
+                edition: editionLine,
                 onChoosePlace: handleOrientationChoosePlace,
                 onCustomizeArtwork: handleOrientationCustomizeArtwork,
                 onDismiss: dismissOrientation,

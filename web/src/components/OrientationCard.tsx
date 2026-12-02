@@ -4,6 +4,8 @@ import { secondaryButtonClass } from "./controls/primitives.tsx";
 type Props = {
   place: string;
   style: string;
+  /** "DAILY STRATA · 02 DEC 2026 · Nº 145" while the piece is untouched. */
+  edition?: string | null;
   onChoosePlace: (opener: HTMLElement) => void;
   onCustomizeArtwork: (opener: HTMLElement) => void;
   onDismiss: () => void;
@@ -13,6 +15,7 @@ type Props = {
 export function OrientationCard({
   place,
   style,
+  edition,
   onChoosePlace,
   onCustomizeArtwork,
   onDismiss,
@@ -31,6 +34,9 @@ export function OrientationCard({
     >
       <div className="flex items-start justify-between gap-3">
         <div>
+          {edition && (
+            <p className="instrument-label mb-1.5 text-ink-muted">{edition}</p>
+          )}
           <h2 id="orientation-title" className="display text-[13px] tracking-[0.06em] text-ink">
             Your Daily Strata is ready
           </h2>
