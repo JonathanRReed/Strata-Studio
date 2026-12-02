@@ -24,8 +24,19 @@ function normalizeResolvedLabel(name: string): string {
  * Every transition aborts prior work; late completions must still match the
  * active center key, and user-authored labels are never overwritten.
  */
-/** Half a cache cell (0.01°): a settle this close to a curated centre is that place. */
-const CURATED_CENTER_TOLERANCE = 0.005;
+/**
+ * A settle owns the curated name only at the curated centre itself (about
+ * 5 m, room for the map's floating-point echo). An aspect change reframes
+ * around that exact centre; a search result 500 m away is somewhere else.
+ */
+const CURATED_CENTER_TOLERANCE = 0.00005;
+
+/** Latitude at the Mercator middle of a frame, which is where its centre was set. */
+function mercatorMidLatitude(north: number, south: number): number {
+  const y = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+  const mid = (y(north) + y(south)) / 2;
+  return ((2 * Math.atan(Math.exp(mid)) - Math.PI / 2) * 180) / Math.PI;
+}
 
 export function useAutoLabel({
   grid,
@@ -97,6 +108,14 @@ export function useAutoLabel({
     [abortActive, apply],
   );
 
+  /**
+   * An explicit search or a manual pan makes the frame the visitor's own
+   * place, even when it lands near the curated centre.
+   */
+  const releaseCuratedName = useCallback(() => {
+    pendingCuratedRef.current = null;
+  }, []);
+
   useEffect(() => {
     // A user claiming the label makes any outstanding result irrelevant now,
     // rather than merely ignoring it after network completion.
@@ -111,13 +130,15 @@ export function useAutoLabel({
     const { lat, lng } = boundsCenter(grid.bounds);
     const key = centerCacheKey(lat, lng);
     const pendingCurated = pendingCuratedRef.current;
-    // Compared by distance, not by the rounded cache key: a curated centre on
-    // a rounding edge (36.265, 12.335) must still match its own settle. The
-    // name holds for every settle at that centre (an aspect change reframes
-    // around the same centre) and is dropped once a settle lands elsewhere.
+    // Compared by position, not by the rounded cache key: a curated centre
+    // on a rounding edge (36.265, 12.335) must still match its own settle.
+    // The name holds for every settle at that centre (an aspect change
+    // reframes around it) until a settle lands elsewhere or the visitor
+    // searches or pans (releaseCuratedName).
     if (
       pendingCurated &&
-      Math.abs(pendingCurated.center[1] - lat) < CURATED_CENTER_TOLERANCE &&
+      Math.abs(pendingCurated.center[1] - mercatorMidLatitude(grid.bounds.north, grid.bounds.south)) <
+        CURATED_CENTER_TOLERANCE &&
       Math.abs(pendingCurated.center[0] - lng) < CURATED_CENTER_TOLERANCE
     ) {
       apply(pendingCurated.name);
@@ -163,5 +184,5 @@ export function useAutoLabel({
 
   useEffect(() => abortActive, [abortActive]);
 
-  return { applyCuratedName };
+  return { applyCuratedName, releaseCuratedName };
 }

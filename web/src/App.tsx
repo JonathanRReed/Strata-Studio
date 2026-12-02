@@ -250,7 +250,7 @@ export default function App() {
   const handleAutoLabel = useCallback((name: string) => {
     setParams((prev) => (prev.label === name ? prev : { ...prev, label: name }));
   }, [setParams]);
-  const { applyCuratedName } = useAutoLabel({
+  const { applyCuratedName, releaseCuratedName } = useAutoLabel({
     grid: terrain.grid,
     label: params.label,
     initialCuratedName: boot.place?.name ?? null,
@@ -357,6 +357,8 @@ export default function App() {
         setActivePlaceId(null);
         dismissOrientation();
       }
+      // A search or a pan is the visitor's own place, even near a curated centre.
+      if (cause === "manual" || cause === "search") releaseCuratedName();
 
       boundsRef.current = selection.bounds;
       setBounds(selection.bounds);
@@ -377,6 +379,7 @@ export default function App() {
       cancelOsm,
       dismissExportErrors,
       dismissOrientation,
+      releaseCuratedName,
     ],
   );
 

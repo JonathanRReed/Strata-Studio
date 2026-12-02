@@ -3,6 +3,7 @@ import { create, act, type ReactTestRenderer } from "react-test-renderer";
 import type { ElevationGrid, GeoBounds } from "../engine/types.ts";
 import { coordinateLabel } from "./autoLabel.ts";
 import { useAutoLabel } from "./useAutoLabel.ts";
+import { deriveSelectionBounds } from "./stateSafety.ts";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -273,6 +274,73 @@ describe("curated boot names", () => {
     });
     expect(geocodes).toBe(0);
     expect(labels.filter((name) => name !== "Big Sur")).toEqual([]);
+  });
+
+  test("a search result 500 m from the curated centre is somewhere else", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Monterey County";
+    };
+    // 0.0045° of latitude is 500 m north of Big Sur's daily centre.
+    const nearby = grid(deriveSelectionBounds([-121.83, 36.2695], 11.25, "square"));
+    await act(async () => {
+      create(<CuratedProbe terrain={nearby} geocoder={geocoder} onLabel={() => {}} />);
+      await Promise.resolve();
+    });
+    expect(geocodes).toBe(1);
+  });
+
+  test("every aspect ratio around the curated centre keeps the name", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Monterey County";
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<CuratedProbe terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, "square"))} geocoder={geocoder} onLabel={() => {}} />);
+    });
+    for (const aspect of ["16:9", "9:16", "12:18", "square"] as const) {
+      await act(async () => {
+        renderer.update(<CuratedProbe terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, aspect))} geocoder={geocoder} onLabel={() => {}} />);
+        await Promise.resolve();
+      });
+    }
+    expect(geocodes).toBe(0);
+    act(() => renderer.unmount());
+  });
+
+  test("a search or a pan releases the curated name, even back at its centre", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Monterey County";
+    };
+    let release!: () => void;
+    function Releasable({ terrain }: { terrain: ElevationGrid }) {
+      release = useAutoLabel({
+        grid: terrain,
+        label: "Big Sur",
+        initialCuratedName: "Big Sur",
+        initialCuratedCenter: [-121.83, 36.265],
+        onAutoLabel: () => {},
+        reverseGeocode: geocoder,
+      }).releaseCuratedName;
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Releasable terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, "square"))} />);
+    });
+    expect(geocodes).toBe(0);
+    release();
+    await act(async () => {
+      renderer.update(<Releasable terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, "16:9"))} />);
+      await Promise.resolve();
+    });
+    expect(geocodes).toBe(1);
+    act(() => renderer.unmount());
   });
 });
 
