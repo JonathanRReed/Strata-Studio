@@ -687,6 +687,27 @@ test("@smoke every aspect keeps URL, caption, OSM, variations, PNG, SVG, and res
   }
 });
 
+test("@smoke an untitled import centred on today's place does not inherit its curated name", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "File import journey is covered in Chromium.");
+  await startWithoutOrientation(page);
+  // The pinned day's Daily Strata piece carries its curated name.
+  await expect.poll(() => sharedDocument(page.url())?.params.label).toBe("Golden Gate");
+  const document = sharedDocument(page.url())!;
+
+  await page.getByRole("button", { name: "Export…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "untitled.composition.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...document, params: { ...document.params, label: "" } })),
+  });
+  await expect(dialog.getByRole("status")).toContainText("Imported untitled.composition.json");
+  // Same centre, but the frame is the import's own: it is named from the map.
+  await expect.poll(() => sharedDocument(page.url())?.params.label, { timeout: 15_000 }).toBe("Fixture City");
+});
+
 test("@smoke custom palettes restore from an empty store and malformed imports are atomic", async ({
   page,
 }, testInfo) => {

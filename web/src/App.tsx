@@ -347,6 +347,10 @@ export default function App() {
         setMapFlyTo(null);
       }
       setMapZoom(selection.zoom);
+      // A search or a pan is the visitor's own place, even near a curated
+      // centre. A search counts even when it lands on exactly this frame; an
+      // unchanged manual report is only a camera echo.
+      if (cause === "search") releaseCuratedName();
       // MapLibre fits to the already-active boot bounds on load. Its first
       // floating-point echo must synchronize the camera without invalidating
       // or generating the same selection a second time.
@@ -355,8 +359,7 @@ export default function App() {
         setActivePlaceId(null);
         dismissOrientation();
       }
-      // A search or a pan is the visitor's own place, even near a curated centre.
-      if (cause === "manual" || cause === "search") releaseCuratedName();
+      if (cause === "manual") releaseCuratedName();
 
       boundsRef.current = selection.bounds;
       setBounds(selection.bounds);
@@ -573,6 +576,11 @@ export default function App() {
         setBounds(next.bounds);
         setMapZoom(next.mapZoom);
         setActivePlaceId(null);
+        // An imported composition names itself; an untitled one centred on a
+        // curated place must not inherit that place's name.
+        releaseCuratedName();
+        // A restored composition is never the edition, even one that matches it.
+        endDailyEdition();
         setIsAnimating(false);
         influenceBumpedRef.current = true;
         invalidateTerrain();
@@ -610,8 +618,10 @@ export default function App() {
     [
       cancelOsm,
       dismissExportErrors,
+      endDailyEdition,
       installPalette,
       invalidateTerrain,
+      releaseCuratedName,
       setParams,
     ],
   );
