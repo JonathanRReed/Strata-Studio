@@ -126,8 +126,10 @@ export const CURATED_PLACES: CuratedPlace[] = [
     center: [13.75, 68.16],
     zoom: 10,
     presetId: "seismic-choir",
-    // The wall itself: a 960 m mountain mass rising out of the sea.
-    daily: { center: [13.588, 68.23], zoom: 11.25 },
+    // The wall itself: a 960 m mountain mass rising out of the sea. Seismic
+    // Choir reads as noise inside the 16-tile limit (about 2 km here) even
+    // there; ridgelines read as the wall.
+    daily: { center: [13.588, 68.23], zoom: 11.25, presetId: "black-ridge" },
   },
   {
     id: "milford",
