@@ -22,6 +22,7 @@ import { useTerrain } from "./app/useTerrain.ts";
 import { useOsmFeatures } from "./app/useOsmFeatures.ts";
 import { useArtworkRenderer } from "./app/useArtworkRenderer.ts";
 import { useAnimationLoop } from "./app/useAnimationLoop.ts";
+import { dailyBootParams } from "./app/dailyBoot.ts";
 import { colophonCredits, colophonShortCredits, useExports } from "./app/useExports.ts";
 import {
   dailyEditionLine,
@@ -68,11 +69,9 @@ function readBootState() {
   const url = readInitialUrlState();
   const today = new Date();
   const place = firstRunPlace(search, today);
-  const preset = place ? (presets.find((p) => p.id === place.presetId) ?? null) : null;
-  // The daily piece opens as a finished poster; the visitor can switch back.
-  const initialParams = preset
-    ? { ...applyPreset(preset, getStyle(preset.styleId).defaultParams), labelStyle: "poster" as const }
-    : url.params;
+  const daily = place ? dailyBootParams(place) : null;
+  const preset = daily?.preset ?? null;
+  const initialParams = daily?.params ?? url.params;
   const selection = resolveBootSelection(
     url,
     place ? dailyFraming(place) : null,

@@ -5,7 +5,7 @@ import {
 } from "../../../workers/proxy/src/mapTiles.ts";
 import { parseCanonicalBbox } from "../../../workers/proxy/src/logic.ts";
 import { resolveBootSelection } from "../app/bootSelection.ts";
-import { presets } from "../presets/stylePresets.ts";
+import { dailyBootParams } from "../app/dailyBoot.ts";
 import {
   CURATED_PLACES,
   dailyFraming,
@@ -28,10 +28,11 @@ const FRESH_VISIT = { bounds: null, center: null, zoom: null };
  * own bbox parser and 16-tile budget.
  */
 function dailyFrameProblems(place: CuratedPlace): string[] {
-  // Daily presets keep the default square frame (the boot path applies the
-  // preset over the style defaults, and no preset sets an aspect ratio).
-  expect(presets.some((p) => p.id === place.presetId)).toBe(true);
-  const { bounds } = resolveBootSelection(FRESH_VISIT, dailyFraming(place), "square");
+  // The aspect ratio comes from the same boot params the app opens with, so
+  // a preset that changes it cannot pass here and fail on arrival.
+  const boot = dailyBootParams(place);
+  expect(boot).not.toBeNull();
+  const { bounds } = resolveBootSelection(FRESH_VISIT, dailyFraming(place), boot!.params.aspectRatio);
   const problems: string[] = [];
   if (!isBboxSmallEnough(bounds)) {
     problems.push(`opens at ${bboxAreaKm2(bounds).toFixed(2)} km²`);
