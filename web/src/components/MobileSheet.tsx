@@ -352,7 +352,7 @@ export function MobileSheet({
             onPointerUp={onHandlePointerEnd}
             onPointerCancel={onHandlePointerEnd}
             onClick={onHandleClick}
-            className="flex h-6 w-full touch-none items-center justify-center"
+            className="relative flex h-6 w-full touch-none items-center justify-center before:absolute before:-top-5 before:bottom-0 before:left-1/2 before:w-32 before:-translate-x-1/2 before:content-['']"
           >
             <span aria-hidden="true" className="h-1 w-9 rounded-full bg-hairline-2" />
           </button>
