@@ -248,6 +248,27 @@ describe("poster lockup legibility", () => {
     expect(svg).not.toContain("strata-lockup-mask");
   });
 
+  test("over water the halo takes the water's colour, not a paper outline", () => {
+    const n = 64 * 64;
+    const ocean = new Float32Array(n).fill(1);
+    const zero = new Float32Array(n);
+    const wet: FeatureMasks = { width: 64, height: 64, building: zero, road: zero, water: ocean, ocean, lake: zero, river: zero, meta: meta({ credits: CREDITS }) };
+    const bg = palette.background;
+    const paperRgb = `rgb(${[1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)).join(",")})`;
+    const strokes = (svg: string) => [...svg.matchAll(/<text[^>]*fill="none" stroke="([^"]+)"/g)].map((m) => m[1]);
+
+    const dry = sceneToSvg(SCENE, params, palette, 512, 512, false, masks({ credits: CREDITS }));
+    expect(strokes(dry)).toEqual([paperRgb, paperRgb]);
+    const opaque = sceneToSvg(SCENE, params, palette, 512, 512, false, wet);
+    expect(strokes(opaque)).toHaveLength(2);
+    for (const stroke of strokes(opaque)) expect(stroke).not.toBe(paperRgb);
+    // Transparent: over water the halo is painted (the water stays), not erased.
+    const transparent = sceneToSvg(SCENE, params, palette, 512, 512, true, wet);
+    const mask = /<mask id="strata-lockup-mask"[\s\S]*?<\/mask>/.exec(transparent)![0];
+    expect(mask).not.toContain('fill="none"');
+    expect(strokes(transparent.replace(mask, ""))).toHaveLength(2);
+  });
+
   test("transparent: the scrim and halos erase the art instead of painting a dark bar", () => {
     const svg = sceneToSvg(SCENE, params, palette, 512, 512, true, masks({ credits: CREDITS }));
     expect(svg).toContain('<mask id="strata-lockup-mask"');
