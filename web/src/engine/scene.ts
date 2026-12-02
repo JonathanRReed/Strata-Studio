@@ -3,8 +3,8 @@ import { composeSvgPaints, type SvgBounds, type SvgPaint } from "./svgCompositin
 import type { ArtworkMeta, Palette, StyleParams, FeatureMasks } from "./types.ts";
 import { hashSeed } from "./noise.ts";
 import {
-  COLOPHON_OPACITY,
   COLOPHON_RULE_OPACITY,
+  colophonColors,
   composeColophon,
   type ColophonLayout,
 } from "./colophon.ts";
@@ -220,7 +220,24 @@ export function posterLayout(
 
 const POSTER_TITLE_OPACITY = 0.92;
 const POSTER_RULE_OPACITY = 0.5;
-const POSTER_META_OPACITY = 0.62;
+const POSTER_META_OPACITY = 0.82;
+/**
+ * Label halos, as on a printed topographic map: the type is knocked out of
+ * the strokes beneath it in the paper colour, so it reads over any density
+ * without darkening the rest of the poster. Widths are full stroke widths in
+ * em; the coordinate line's halos merge into one ribbon, the title's hug
+ * each letter.
+ */
+const POSTER_TITLE_HALO_EM = 0.24;
+const POSTER_META_HALO_EM = 0.7;
+const POSTER_HALO_OPACITY = 0.9;
+/** The scrim's ramp (offset, paper opacity), eased so its top never shows as an edge. */
+const POSTER_SCRIM_STOPS: [number, number][] = [
+  [0, 0],
+  [0.3, 0.14],
+  [0.6, 0.42],
+  [1, 0.72],
+];
 const POSTER_TITLE_FONT_WEIGHT = 600;
 
 /*
@@ -360,11 +377,9 @@ export function composePosterTitle(
   width: number,
   height: number,
   meta?: ArtworkMeta,
-  /** Output pixels per logical unit (sizes the colophon band the lockup rests on). */
-  pixelScale?: number,
 ): PosterComposition {
   const bottom = meta?.colophon
-    ? composeColophon(meta.colophon, width, height, pixelScale).bandTop
+    ? composeColophon(meta.colophon, width, height).bandTop
     : height;
   const L = posterLayout(width, height, bottom);
   const upper = label.toUpperCase();
@@ -414,7 +429,8 @@ export function composePosterTitle(
     : null;
 
   // The scrim starts a full line-height above the topmost title so the ramp is
-  // never visible as an edge, and runs to the bottom of the frame.
+  // never visible as an edge, and runs to the bottom of the artwork (the top
+  // of the colophon band, when there is one).
   const scrimTop = Math.max(0, titleLines[0].baseline - sharedSize * 2.1);
   return {
     cx: L.cx,
@@ -497,7 +513,10 @@ function fillTextTracked(
   cx: number,
   y: number,
   tracking: number,
+  mode: "fill" | "stroke" = "fill",
 ): void {
+  const paint = (t: string, x: number) =>
+    mode === "fill" ? ctx.fillText(t, x, y) : ctx.strokeText(t, x, y);
   // Runtime feature detection (letterSpacing shipped in Chrome 99 / Safari
   // 17.4); typed as optional so older engines fall through to the manual path.
   const spaced = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
@@ -505,7 +524,7 @@ function fillTextTracked(
     const prev = spaced.letterSpacing;
     spaced.letterSpacing = `${tracking}px`;
     ctx.textAlign = "center";
-    ctx.fillText(text, cx + tracking / 2, y);
+    paint(text, cx + tracking / 2);
     spaced.letterSpacing = prev;
     return;
   }
@@ -515,7 +534,7 @@ function fillTextTracked(
   ctx.textAlign = "left";
   let x = cx - total / 2;
   for (let i = 0; i < chars.length; i++) {
-    ctx.fillText(chars[i], x, y);
+    paint(chars[i], x);
     x += widths[i] + tracking;
   }
 }
@@ -538,21 +557,38 @@ function drawPosterTitleBlock(
   width: number,
   height: number,
   meta?: ArtworkMeta,
-  pixelScale?: number,
+  transparent = false,
 ): void {
-  const C = composePosterTitle(label, width, height, meta, pixelScale);
-  ctx.fillStyle = palette.foreground;
-
-  // Legibility scrim: a soft ramp from transparent at the top to the
-  // background color toward the bottom, so the lockup reads over any terrain
-  // density without a hard card edge.
+  const C = composePosterTitle(label, width, height, meta);
   const bgRgb = hexToRgb(palette.background);
-  const scrim = ctx.createLinearGradient(0, C.scrimTop, 0, height);
-  scrim.addColorStop(0, `rgba(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]},0)`);
-  scrim.addColorStop(1, `rgba(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]},0.72)`);
+  const paper = (alpha: number) => `rgba(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]},${alpha})`;
+  // On a transparent export the scrim and the halos erase the strokes toward
+  // transparency instead of painting paper over them.
+  ctx.globalCompositeOperation = transparent ? "destination-out" : "source-over";
+
+  // Legibility scrim: a soft ramp from transparent at the top to the paper
+  // colour at the artwork's bottom edge.
+  const scrim = ctx.createLinearGradient(0, C.scrimTop, 0, C.scrimTop + C.scrimHeight);
+  for (const [offset, alpha] of POSTER_SCRIM_STOPS) scrim.addColorStop(offset, paper(alpha));
   ctx.globalAlpha = 1;
   ctx.fillStyle = scrim;
   ctx.fillRect(0, C.scrimTop, width, C.scrimHeight);
+
+  // Halos: the lockup knocked out of the strokes beneath it.
+  ctx.strokeStyle = paper(1);
+  ctx.lineJoin = "round";
+  ctx.globalAlpha = POSTER_HALO_OPACITY;
+  for (const line of C.titleLines) {
+    ctx.font = `${POSTER_TITLE_FONT_WEIGHT} ${line.fontSize}px ${POSTER_TITLE_FAMILY}`;
+    ctx.lineWidth = line.fontSize * POSTER_TITLE_HALO_EM;
+    fillTextTracked(ctx, line.text, C.cx, line.baseline, line.tracking, "stroke");
+  }
+  if (C.meta) {
+    ctx.font = `${C.meta.fontSize}px ${POSTER_META_FAMILY}`;
+    ctx.lineWidth = C.meta.fontSize * POSTER_META_HALO_EM;
+    fillTextTracked(ctx, C.meta.text, C.cx, C.meta.baseline, C.meta.tracking, "stroke");
+  }
+  ctx.globalCompositeOperation = "source-over";
 
   ctx.fillStyle = palette.foreground;
   ctx.globalAlpha = POSTER_TITLE_OPACITY;
@@ -603,17 +639,24 @@ function fillTextTrackedFromEdge(
   }
 }
 
-/** The colophon band: a hairline, then the credits in the coordinate face. */
+/**
+ * The colophon band: opaque paper (even on a transparent export), a hairline,
+ * then the credits in the coordinate face in a contrast-checked ink.
+ */
 function drawColophon(
   ctx: CanvasRenderingContext2D,
   layout: ColophonLayout,
   palette: Palette,
   width: number,
 ): void {
-  ctx.fillStyle = palette.foreground;
+  const { paper, ink, inkOpacity } = colophonColors(palette);
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = paper;
+  ctx.fillRect(0, layout.bandTop, width, layout.bandHeight);
+  ctx.fillStyle = ink;
   ctx.globalAlpha = COLOPHON_RULE_OPACITY;
   ctx.fillRect(0, layout.rule.y, width, layout.rule.height);
-  ctx.globalAlpha = COLOPHON_OPACITY;
+  ctx.globalAlpha = inkOpacity;
   ctx.font = `${layout.fontSize}px ${POSTER_META_FAMILY}`;
   for (const line of layout.lines) {
     fillTextTrackedFromEdge(ctx, line.text, line.x, line.baseline, layout.tracking, line.anchor);
@@ -656,7 +699,7 @@ export function renderSceneCanvas(
   }
 
   const colophon = masks?.meta?.colophon
-    ? composeColophon(masks.meta.colophon, width, height, renderScale)
+    ? composeColophon(masks.meta.colophon, width, height)
     : null;
 
   ctx.save();
@@ -741,7 +784,7 @@ export function renderSceneCanvas(
 
   if (params.label) {
     if (params.labelStyle === "poster") {
-      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks?.meta, renderScale);
+      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks?.meta, transparent);
     } else {
       const fitted = fitLabelText(
         params.label,
@@ -851,16 +894,34 @@ function posterTitleSvg(
   width: number,
   height: number,
   meta?: ArtworkMeta,
-  pixelScale?: number,
-): string {
-  const C = composePosterTitle(label, width, height, meta, pixelScale);
+  transparent = false,
+): { xml: string; artMask: string | null } {
+  const C = composePosterTitle(label, width, height, meta);
   const fg = palette.foreground;
   const n = (v: number) => +v.toFixed(2);
   const bgRgb = hexToRgb(palette.background);
-  const scrimId = "strata-poster-scrim";
-  const scrim = `<defs><linearGradient id="${scrimId}" x1="0" y1="${n(C.scrimTop)}" x2="0" y2="${n(height)}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="rgb(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]})" stop-opacity="0"/><stop offset="1" stop-color="rgb(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]})" stop-opacity="0.72"/></linearGradient></defs>`;
+  // Opaque: the scrim and halos are paper painted over the art. Transparent:
+  // the same shapes in black in a mask, so they erase the art instead.
+  const paper = transparent ? "rgb(0,0,0)" : `rgb(${bgRgb[0]},${bgRgb[1]},${bgRgb[2]})`;
+  const scrimId = transparent ? "strata-poster-scrim-mask" : "strata-poster-scrim";
+  const stops = POSTER_SCRIM_STOPS.map(([offset, alpha]) => `<stop offset="${offset}" stop-color="${paper}" stop-opacity="${alpha}"/>`).join("");
+  const scrim = `<defs><linearGradient id="${scrimId}" x1="0" y1="${n(C.scrimTop)}" x2="0" y2="${n(C.scrimTop + C.scrimHeight)}" gradientUnits="userSpaceOnUse">${stops}</linearGradient></defs>`;
   const scrimRect = `<rect x="0" y="${n(C.scrimTop)}" width="${n(width)}" height="${n(C.scrimHeight)}" fill="url(#${scrimId})"/>`;
-  const parts = [scrim, scrimRect];
+  const halos: string[] = [];
+  for (const line of C.titleLines) {
+    halos.push(
+      `<text x="${n(C.cx + line.tracking / 2)}" y="${n(line.baseline)}" text-anchor="middle" font-family='${POSTER_TITLE_FAMILY}' font-weight="${POSTER_TITLE_FONT_WEIGHT}" font-size="${n(line.fontSize)}" letter-spacing="${n(line.tracking)}" fill="none" stroke="${paper}" stroke-width="${n(line.fontSize * POSTER_TITLE_HALO_EM)}" stroke-linejoin="round" stroke-opacity="${POSTER_HALO_OPACITY}">${escapeXml(line.text)}</text>`,
+    );
+  }
+  if (C.meta) {
+    halos.push(
+      `<text x="${n(C.cx + C.meta.tracking / 2)}" y="${n(C.meta.baseline)}" text-anchor="middle" font-family='${POSTER_META_FAMILY}' font-size="${n(C.meta.fontSize)}" letter-spacing="${n(C.meta.tracking)}" fill="none" stroke="${paper}" stroke-width="${n(C.meta.fontSize * POSTER_META_HALO_EM)}" stroke-linejoin="round" stroke-opacity="${POSTER_HALO_OPACITY}">${escapeXml(C.meta.text)}</text>`,
+    );
+  }
+  const parts = transparent ? [] : [scrim, scrimRect, ...halos];
+  const artMask = transparent
+    ? `${scrim}<mask id="strata-lockup-mask" maskUnits="userSpaceOnUse" x="0" y="0" width="${n(width)}" height="${n(height)}"><rect x="0" y="0" width="${n(width)}" height="${n(height)}" fill="#fff"/>${scrimRect}${halos.join("")}</mask>`
+    : null;
   for (const line of C.titleLines) {
     parts.push(
       `<text x="${n(C.cx + line.tracking / 2)}" y="${n(line.baseline)}" text-anchor="middle" font-family='${POSTER_TITLE_FAMILY}' font-weight="${POSTER_TITLE_FONT_WEIGHT}" font-size="${n(line.fontSize)}" letter-spacing="${n(line.tracking)}" fill="${fg}" opacity="${POSTER_TITLE_OPACITY}">${escapeXml(line.text)}</text>`,
@@ -874,21 +935,22 @@ function posterTitleSvg(
       `<text x="${n(C.cx + C.meta.tracking / 2)}" y="${n(C.meta.baseline)}" text-anchor="middle" font-family='${POSTER_META_FAMILY}' font-size="${n(C.meta.fontSize)}" letter-spacing="${n(C.meta.tracking)}" fill="${fg}" opacity="${POSTER_META_OPACITY}">${escapeXml(C.meta.text)}</text>`,
     );
   }
-  return `\n  ${parts.join("\n  ")}`;
+  return { xml: `\n  ${parts.join("\n  ")}`, artMask };
 }
 
 /** SVG twin of drawColophon. */
 function colophonSvg(layout: ColophonLayout, palette: Palette, width: number): string {
   const n = (v: number) => +v.toFixed(2);
-  const fg = palette.foreground;
+  const { paper, ink, inkOpacity } = colophonColors(palette);
   const parts = [
-    `<rect x="0" y="${n(layout.rule.y)}" width="${n(width)}" height="${n(layout.rule.height)}" fill="${fg}" opacity="${COLOPHON_RULE_OPACITY}"/>`,
+    `<rect x="0" y="${n(layout.bandTop)}" width="${n(width)}" height="${n(layout.bandHeight)}" fill="${paper}"/>`,
+    `<rect x="0" y="${n(layout.rule.y)}" width="${n(width)}" height="${n(layout.rule.height)}" fill="${ink}" opacity="${COLOPHON_RULE_OPACITY}"/>`,
   ];
   for (const line of layout.lines) {
     // letter-spacing trails the last glyph, so an end-anchored line shifts by one track.
     const x = line.anchor === "end" ? line.x + layout.tracking : line.x;
     parts.push(
-      `<text x="${n(x)}" y="${n(line.baseline)}" text-anchor="${line.anchor}" font-family='${POSTER_META_FAMILY}' font-size="${n(layout.fontSize)}" letter-spacing="${n(layout.tracking)}" fill="${fg}" opacity="${COLOPHON_OPACITY}">${escapeXml(line.text)}</text>`,
+      `<text x="${n(x)}" y="${n(line.baseline)}" text-anchor="${line.anchor}" font-family='${POSTER_META_FAMILY}' font-size="${n(layout.fontSize)}" letter-spacing="${n(layout.tracking)}" fill="${ink}" opacity="${inkOpacity}">${escapeXml(line.text)}</text>`,
     );
   }
   return `\n  ${parts.join("\n  ")}`;
@@ -977,17 +1039,14 @@ export function sceneToSvg(
     // original coverage. A grain rectangle would fill transparent paper.
     defs.push(`<filter id="grain" filterUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="${frequency}" numOctaves="2" seed="${hashSeed(params.seed + ":grain") % 1000}" result="noise"/><feColorMatrix in="noise" type="saturate" values="0" result="gray"/><feComponentTransfer in="gray" result="grainTint"><feFuncR type="linear" slope="${slope}" intercept="${intercept}"/><feFuncG type="linear" slope="${slope}" intercept="${intercept}"/><feFuncB type="linear" slope="${slope}" intercept="${intercept}"/><feFuncA type="linear" slope="0" intercept="${alpha}"/></feComponentTransfer><feComponentTransfer in="SourceGraphic" result="opaque"><feFuncA type="linear" slope="0" intercept="1"/></feComponentTransfer><feBlend in="grainTint" in2="opaque" mode="soft-light" result="colored"/><feComposite in="colored" in2="SourceGraphic" operator="in"/></filter>`);
   }
-  const pixelScale = (exportSize?.width ?? width) / width;
   const colophon = masks?.meta?.colophon
-    ? composeColophon(masks.meta.colophon, width, height, pixelScale)
+    ? composeColophon(masks.meta.colophon, width, height)
     : null;
   // The artwork stops at the colophon band (the canvas renderer clips the same rect).
   const clipId = "strata-art-clip";
   if (colophon) {
     defs.push(`<clipPath id="${clipId}"><rect x="0" y="0" width="${width}" height="${+colophon.bandTop.toFixed(2)}"/></clipPath>`);
   }
-  const defsXml = defs.length > 0 ? `<defs>${defs.join("")}</defs>\n  ` : "";
-
   const rotation = params.rotation !== 0
     ? ` transform="rotate(${params.rotation} ${width / 2} ${height / 2})"`
     : "";
@@ -998,12 +1057,17 @@ export function sceneToSvg(
     0,
     Math.max(1, width - 32),
   );
+  const poster = params.label && params.labelStyle === "poster"
+    ? posterTitleSvg(params.label, palette, width, height, masks?.meta, transparent)
+    : null;
+  if (poster?.artMask) defs.push(poster.artMask);
   const label = params.label
-    ? params.labelStyle === "poster"
-      ? posterTitleSvg(params.label, palette, width, height, masks?.meta, pixelScale)
+    ? poster
+      ? poster.xml
       : `\n  <text x="16" y="${+((colophon?.bandTop ?? height) - 16).toFixed(2)}" font-size="${+plainLabelFit.fontSize.toFixed(2)}" font-family="sans-serif" fill="${palette.foreground}" opacity="0.6">${escapeXml(params.label)}</text>`
     : "";
 
+  const defsXml = defs.length > 0 ? `<defs>${defs.join("")}</defs>\n  ` : "";
   const grainOpen = params.grain > 0 ? '<g filter="url(#grain)">' : "";
   const grainClose = params.grain > 0 ? "</g>" : "";
 
@@ -1017,8 +1081,9 @@ export function sceneToSvg(
   // non-uniform stretch instead of letterboxing (matches the canvas path).
   const preserve = exportSize ? ' preserveAspectRatio="none"' : "";
 
-  const artOpen = colophon ? `<g clip-path="url(#${clipId})">` : "";
-  const artClose = colophon ? "</g>" : "";
+  const maskAttr = poster?.artMask ? ' mask="url(#strata-lockup-mask)"' : "";
+  const artOpen = colophon || maskAttr ? `<g${colophon ? ` clip-path="url(#${clipId})"` : ""}${maskAttr}>` : "";
+  const artClose = artOpen ? "</g>" : "";
   const colophonXml = colophon ? colophonSvg(colophon, palette, width) : "";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="0 0 ${width} ${height}"${preserve}>

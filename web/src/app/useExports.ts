@@ -49,13 +49,17 @@ import type { ColophonSpec } from "../engine/colophon.ts";
 
 const COLOPHON_TERRAIN_CREDIT =
   "Terrain: Tilezen, AWS Open Data (USGS, NASA SRTM and other sources)";
+const COLOPHON_SHORT_TERRAIN_CREDIT = "Terrain: Tilezen, AWS";
 
 function sameColophon(a: ColophonSpec | undefined, b: ColophonSpec): boolean {
+  const same = (x: string[] = [], y: string[] = []) =>
+    x.length === y.length && x.every((value, index) => value === y[index]);
   return (
     !!a &&
     (a.edition ?? null) === (b.edition ?? null) &&
-    a.credits.length === b.credits.length &&
-    a.credits.every((credit, index) => credit === b.credits[index])
+    !!a.compact === !!b.compact &&
+    same(a.credits, b.credits) &&
+    same(a.shortCredits, b.shortCredits)
   );
 }
 
@@ -73,6 +77,18 @@ export function colophonCredits(features?: GeoFeatureCollection): string[] {
     `Map data © ${OSM_ATTRIBUTION}`,
     ...(features?.source?.kind === "openfreemap-tiles" ? ["© OpenMapTiles"] : []),
     COLOPHON_TERRAIN_CREDIT,
+  ].map((credit) => credit.toUpperCase());
+}
+
+/**
+ * The compact colophon on animation frames (512 px): the same three sources,
+ * named in fewer characters so the band stays near a tenth of the frame.
+ */
+export function colophonShortCredits(features?: GeoFeatureCollection): string[] {
+  return [
+    `© ${OSM_ATTRIBUTION}`,
+    ...(features?.source?.kind === "openfreemap-tiles" ? ["© OpenMapTiles"] : []),
+    COLOPHON_SHORT_TERRAIN_CREDIT,
   ].map((credit) => credit.toUpperCase());
 }
 const STATIC_EXPORT_DEADLINE_MS = 75_000;
@@ -556,7 +572,8 @@ export function useExports({
           params,
           width,
           height,
-          colophon,
+          // Animation frames are 512 px: the compact colophon.
+          colophon: { ...colophon, compact: true },
         });
         const onProgress: ExportProgress = (progress, note) => {
           if (

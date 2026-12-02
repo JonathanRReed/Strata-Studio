@@ -22,7 +22,7 @@ import { useTerrain } from "./app/useTerrain.ts";
 import { useOsmFeatures } from "./app/useOsmFeatures.ts";
 import { useArtworkRenderer } from "./app/useArtworkRenderer.ts";
 import { useAnimationLoop } from "./app/useAnimationLoop.ts";
-import { colophonCredits, useExports } from "./app/useExports.ts";
+import { colophonCredits, colophonShortCredits, useExports } from "./app/useExports.ts";
 import {
   dailyEditionLine,
   isUntouchedDailyPiece,
@@ -180,7 +180,11 @@ export default function App() {
       (!!dailyPieceAfterBump && isUntouchedDailyPiece(current, dailyPieceAfterBump)));
   const editionLine = isDailyEdition ? dailyEditionLine(boot.today) : null;
   const colophon = useMemo<ColophonSpec>(
-    () => ({ credits: colophonCredits(loadedFeatures), edition: editionLine }),
+    () => ({
+      credits: colophonCredits(loadedFeatures),
+      shortCredits: colophonShortCredits(loadedFeatures),
+      edition: editionLine,
+    }),
     [loadedFeatures, editionLine],
   );
 

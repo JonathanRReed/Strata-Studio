@@ -7,18 +7,26 @@
  */
 import { describe, expect, test } from "bun:test";
 import { downloadSvgWithAttribution } from "./export";
-import { COLOPHON_OPACITY, colophonTextWidth, composeColophon, type ColophonSpec } from "./colophon.ts";
+import {
+  COLOPHON_MIN_CONTRAST,
+  colophonColors,
+  colophonTextWidth,
+  composeColophon,
+  contrastOver,
+  type ColophonSpec,
+} from "./colophon.ts";
 import { composePosterTitle, renderSceneCanvas, sceneToSvg, type Scene } from "./scene.ts";
 import { getExportDimensions, getPreviewDimensions } from "../app/aspect.ts";
 import { defaultStyleParams } from "../presets/stylePresets.ts";
 import { palettes } from "../presets/palettes.ts";
-import type { AspectRatio, ArtworkMeta, FeatureMasks, StyleParams } from "./types.ts";
+import type { AspectRatio, ArtworkMeta, FeatureMasks, Palette, StyleParams } from "./types.ts";
 
 const CREDITS = [
   "MAP DATA © OPENSTREETMAP CONTRIBUTORS",
   "© OPENMAPTILES",
   "TERRAIN: TILEZEN, AWS OPEN DATA (USGS, NASA SRTM AND OTHER SOURCES)",
 ];
+const SHORT_CREDITS = ["© OPENSTREETMAP CONTRIBUTORS", "© OPENMAPTILES", "TERRAIN: TILEZEN, AWS"];
 const EDITION = "DAILY STRATA · 02 DEC 2026 · Nº 145";
 const ASPECTS: AspectRatio[] = ["square", "16:9", "9:16", "12:18"];
 const SMALLEST_EXPORT = 1024;
@@ -38,6 +46,25 @@ function masks(colophon: ColophonSpec): FeatureMasks {
 
 const SCENE: Scene = { strokes: [{ points: [{ x: 0, y: 0 }, { x: 500, y: 500 }], role: "foreground" }] };
 
+function lineFits(layout: ReturnType<typeof composeColophon>, width: number, height: number) {
+  for (const line of layout.lines) {
+    const lineWidth = colophonTextWidth(line.text, layout.fontSize);
+    const left = line.anchor === "start" ? line.x : line.x - lineWidth;
+    expect(left).toBeGreaterThanOrEqual(0);
+    expect(left + lineWidth).toBeLessThanOrEqual(width);
+    expect(line.baseline).toBeGreaterThan(layout.bandTop);
+    expect(line.baseline).toBeLessThan(height);
+  }
+}
+
+function containsEveryWord(layout: ReturnType<typeof composeColophon>, credits: string[]) {
+  const text = layout.lines.map((line) => line.text).join(" · ");
+  for (const credit of credits) {
+    for (const word of credit.split(" ")) expect(text).toContain(word);
+  }
+  return text;
+}
+
 describe("colophon layout", () => {
   for (const aspect of ASPECTS) {
     for (const edition of [null, EDITION]) {
@@ -45,128 +72,198 @@ describe("colophon layout", () => {
         const { width, height } = getPreviewDimensions(aspect);
         const exportWidth = getExportDimensions(aspect, SMALLEST_EXPORT).width;
         const scale = exportWidth / width;
-        const layout = composeColophon({ credits: CREDITS, edition }, width, height, scale);
+        const spec = { credits: CREDITS, shortCredits: SHORT_CREDITS, edition };
+        const layout = composeColophon(spec, width, height);
 
-        // Legible: at least 10 px type on the smallest export.
+        // Legible: at least 10 px type on the smallest still export.
         expect(layout.fontSize * scale).toBeGreaterThanOrEqual(10);
-        // Every credit is present, every line fits the measure.
-        const text = layout.lines.map((line) => line.text).join(" · ");
-        for (const credit of CREDITS) {
-          for (const word of credit.split(" ")) expect(text).toContain(word);
-        }
+        const text = containsEveryWord(layout, CREDITS);
         if (edition) expect(text).toContain("Nº 145");
-        for (const line of layout.lines) {
-          const lineWidth = colophonTextWidth(line.text, layout.fontSize);
-          const left = line.anchor === "start" ? line.x : line.x - lineWidth;
-          expect(left).toBeGreaterThanOrEqual(0);
-          expect(left + lineWidth).toBeLessThanOrEqual(width);
-          expect(line.baseline).toBeGreaterThan(layout.bandTop);
-          expect(line.baseline).toBeLessThan(height);
-        }
-        // A quiet band: no more than a sixth of the height on any aspect.
-        expect(layout.bandHeight).toBeLessThan(height / 6);
+        lineFits(layout, width, height);
+        // A quiet band: no more than a tenth of the height on any aspect.
+        expect(layout.bandHeight).toBeLessThan(height / 10);
 
-        // The poster lockup (title, rule, meta line) rests above the band.
-        const poster = composePosterTitle("Santorini", width, height, meta({ credits: CREDITS, edition }), scale);
+        // The poster lockup (title, rule, meta line) rests above the band,
+        // and its scrim runs exactly to the band's top edge.
+        const poster = composePosterTitle("Santorini", width, height, meta(spec));
         const metaDescent = poster.meta!.baseline + poster.meta!.fontSize * 0.3;
         expect(metaDescent).toBeLessThan(layout.bandTop);
-        expect(poster.scrimTop + poster.scrimHeight).toBeLessThanOrEqual(layout.bandTop + 1e-9);
+        expect(poster.scrimTop + poster.scrimHeight).toBeCloseTo(layout.bandTop, 9);
+      });
+
+      test(`${aspect}${edition ? " edition" : ""}: the compact animation band names every source at 8 px within a tenth of the frame`, () => {
+        // Animation frames render the logical frame at one pixel per unit.
+        const { width, height } = getPreviewDimensions(aspect);
+        const layout = composeColophon({ credits: CREDITS, shortCredits: SHORT_CREDITS, edition, compact: true }, width, height);
+        expect(layout.fontSize).toBeGreaterThanOrEqual(8);
+        const text = containsEveryWord(layout, SHORT_CREDITS);
+        for (const source of ["OPENSTREETMAP", "OPENMAPTILES", "TILEZEN"]) expect(text).toContain(source);
+        if (edition) expect(text).toContain("Nº 145");
+        lineFits(layout, width, height);
+        expect(layout.bandHeight / height).toBeLessThanOrEqual(0.11);
       });
     }
   }
 
+  test("one layout at every output size: preview, PNG and SVG break the credits the same way", () => {
+    // The layout is a function of the logical frame only; the renderers scale it.
+    const spec = { credits: CREDITS, edition: EDITION };
+    const draw = (canvasWidth: number) => {
+      const rects: number[][] = [];
+      const texts: string[] = [];
+      const ctx = canvasMock(canvasWidth, canvasWidth, {
+        rect: (...args: unknown[]) => rects.push(args as number[]),
+        fillText: (...args: unknown[]) => texts.push(String(args[0])),
+      });
+      renderSceneCanvas(ctx, SCENE, { ...defaultStyleParams, label: "" }, palettes.monochrome, 512, 512, false, masks(spec));
+      return { rects, texts };
+    };
+    const preview = draw(512);
+    for (const size of [1024, 2048, 3000]) expect(draw(size)).toEqual(preview);
+  });
+
   test("the edition shares one line with the credits when it fits, else gets its own", () => {
-    const wide = composeColophon({ credits: ["© OPENSTREETMAP CONTRIBUTORS"], edition: EDITION }, 512, 288, 2);
+    const wide = composeColophon({ credits: ["© OPENSTREETMAP CONTRIBUTORS"], edition: EDITION }, 512, 288);
     expect(wide.lines).toHaveLength(2);
     expect(new Set(wide.lines.map((line) => line.baseline)).size).toBe(1);
     expect(wide.lines.map((line) => line.anchor)).toEqual(["start", "end"]);
-    const narrow = composeColophon({ credits: CREDITS, edition: EDITION }, 288, 512, 2);
+    const narrow = composeColophon({ credits: CREDITS, edition: EDITION }, 288, 512);
     expect(narrow.lines[0].text).toBe(EDITION);
     expect(narrow.lines[0].baseline).toBeLessThan(narrow.lines[1].baseline);
-  });
-
-  test("near 1:1 outputs (animations) get a 9 px floor", () => {
-    const layout = composeColophon({ credits: CREDITS }, 512, 512, 1);
-    expect(layout.fontSize).toBeGreaterThanOrEqual(9);
   });
 });
 
 describe("colophon contrast", () => {
   test("credits read at 4.5:1 or better on every built-in palette", () => {
-    const luminance = (hex: string) => {
-      const channel = (i: number) => {
-        const c = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
-        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-      };
-      return 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2);
-    };
-    const mix = (fg: string, bg: string, alpha: number) =>
-      "#" +
-      [0, 1, 2]
-        .map((i) => {
-          const f = parseInt(fg.slice(1 + i * 2, 3 + i * 2), 16);
-          const b = parseInt(bg.slice(1 + i * 2, 3 + i * 2), 16);
-          return Math.round(f * alpha + b * (1 - alpha)).toString(16).padStart(2, "0");
-        })
-        .join("");
     const failures: string[] = [];
     for (const [name, palette] of Object.entries(palettes)) {
-      const ink = luminance(mix(palette.foreground, palette.background, COLOPHON_OPACITY));
-      const paper = luminance(palette.background);
-      const ratio = (Math.max(ink, paper) + 0.05) / (Math.min(ink, paper) + 0.05);
-      if (ratio < 4.5) failures.push(`${name} ${ratio.toFixed(2)}`);
+      const { paper, ink, inkOpacity } = colophonColors(palette);
+      expect(paper).toBe(palette.background);
+      const ratio = contrastOver(ink, paper, inkOpacity);
+      if (ratio < COLOPHON_MIN_CONTRAST) failures.push(`${name} ${ratio.toFixed(2)}`);
     }
     expect(failures).toEqual([]);
   });
+
+  test("a custom palette whose ink matches its paper, or sits too close, still gets readable credits", () => {
+    for (const [foreground, background] of [
+      ["#f4f1ea", "#f4f1ea"],
+      ["#101010", "#101010"],
+      ["#777777", "#777777"],
+      ["#8a8a8a", "#6f6f6f"],
+      ["#2244ff", "#ff2244"],
+    ]) {
+      const { paper, ink, inkOpacity } = colophonColors({ foreground, background });
+      expect(paper).toBe(background);
+      expect(contrastOver(ink, paper, inkOpacity)).toBeGreaterThanOrEqual(COLOPHON_MIN_CONTRAST);
+    }
+  });
 });
+
+type Recorder = Partial<Record<string, (...args: unknown[]) => void>>;
+function canvasMock(width: number, height: number, record: Recorder = {}, log?: { method: string; args: unknown[]; op: string; style: unknown }[]) {
+  const ctx: Record<string, unknown> = {
+    canvas: { width, height },
+    measureText: (text: string) => ({ width: text.length * 5 }),
+    createLinearGradient: () => ({ addColorStop() {} }),
+    globalAlpha: 1, globalCompositeOperation: "source-over", shadowBlur: 0, letterSpacing: "0px",
+    lineWidth: 1, lineJoin: "", lineCap: "", fillStyle: "", strokeStyle: "", font: "", textAlign: "", shadowColor: "",
+  };
+  for (const method of [
+    "save", "restore", "setTransform", "scale", "translate", "rotate", "fillRect", "clearRect", "beginPath",
+    "closePath", "moveTo", "lineTo", "stroke", "fill", "rect", "clip", "fillText", "strokeText",
+  ]) {
+    ctx[method] = (...args: unknown[]) => {
+      record[method]?.(...args);
+      log?.push({ method, args, op: ctx.globalCompositeOperation as string, style: method.startsWith("stroke") ? ctx.strokeStyle : ctx.fillStyle });
+    };
+  }
+  return ctx as unknown as CanvasRenderingContext2D;
+}
 
 describe("colophon rendering", () => {
   const params: StyleParams = { ...defaultStyleParams, label: "Santorini", labelStyle: "plain" };
+  const isCredit = (text: string) => text.includes("OPENSTREETMAP") || text.includes("DAILY STRATA");
 
-  test("SVG: the art is clipped above the band; credits set in mono with no halo", () => {
+  test("SVG: the art is clipped above an opaque band; credits set in mono with no halo", () => {
     const svg = sceneToSvg(SCENE, params, palettes.monochrome, 512, 512, false, masks({ credits: CREDITS, edition: EDITION }), { width: 1024, height: 1024 });
+    const band = composeColophon({ credits: CREDITS, edition: EDITION }, 512, 512);
     expect(svg).toContain('<clipPath id="strata-art-clip">');
     expect(svg).toContain('clip-path="url(#strata-art-clip)"');
+    expect(svg).toContain(`<rect x="0" y="${+band.bandTop.toFixed(2)}" width="512" height="${+band.bandHeight.toFixed(2)}" fill="${palettes.monochrome.background}"/>`);
     expect(svg).toContain(EDITION);
     expect(svg).toContain("MAP DATA © OPENSTREETMAP CONTRIBUTORS");
     expect(svg).toContain(`font-family='"IBM Plex Mono"`);
-    expect(svg).not.toContain("paint-order");
-    expect(svg).not.toMatch(/<text[^>]*stroke=/);
+    const creditTexts = [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].filter((m) => isCredit(m[1]));
+    expect(creditTexts.length).toBeGreaterThan(0);
+    for (const [element] of creditTexts) {
+      expect(element).not.toContain("stroke");
+      expect(element).not.toContain("paint-order");
+    }
     // The plain label sits above the band.
-    const band = composeColophon({ credits: CREDITS, edition: EDITION }, 512, 512, 2);
     const labelY = Number(/<text x="16" y="([\d.]+)"[^>]*>Santorini</.exec(svg)![1]);
     expect(labelY).toBeLessThan(band.bandTop);
   });
 
-  test("transparent SVG keeps the band transparent (no paper rectangle)", () => {
-    const svg = sceneToSvg(SCENE, params, palettes.monochrome, 512, 512, true, masks({ credits: CREDITS }), { width: 1024, height: 1024 });
-    expect(svg).not.toContain(`<rect width="512" height="512" fill="${palettes.monochrome.background}"/>`);
+  test("transparent SVG: no paper behind the art, but the band itself is opaque paper", () => {
+    const palette = palettes.monochrome;
+    const svg = sceneToSvg(SCENE, params, palette, 512, 512, true, masks({ credits: CREDITS }), { width: 1024, height: 1024 });
+    const band = composeColophon({ credits: CREDITS }, 512, 512);
+    expect(svg).not.toContain(`<rect width="512" height="512" fill="${palette.background}"/>`);
+    expect(svg).toContain(`<rect x="0" y="${+band.bandTop.toFixed(2)}" width="512" height="${+band.bandHeight.toFixed(2)}" fill="${palette.background}"/>`);
     expect(svg).toContain("MAP DATA © OPENSTREETMAP CONTRIBUTORS");
   });
 
-  test("canvas: clip, credits as plain fills (no strokeText halo), plain label above the band", () => {
-    const calls: { method: string; args: unknown[] }[] = [];
-    const record = (method: string) => (...args: unknown[]) => { calls.push({ method, args }); };
-    const ctx = {
-      canvas: { width: 1024, height: 1024 },
-      save: record("save"), restore: record("restore"), setTransform: record("setTransform"), scale: record("scale"),
-      translate: record("translate"), rotate: record("rotate"), fillRect: record("fillRect"), clearRect: record("clearRect"),
-      beginPath: record("beginPath"), closePath: record("closePath"), moveTo: record("moveTo"), lineTo: record("lineTo"),
-      stroke: record("stroke"), fill: record("fill"), rect: record("rect"), clip: record("clip"),
-      fillText: record("fillText"), strokeText: record("strokeText"),
-      measureText: (text: string) => ({ width: text.length * 5 }),
-      globalAlpha: 1, globalCompositeOperation: "source-over", shadowBlur: 0, letterSpacing: "0px",
-      lineWidth: 1, lineJoin: "", lineCap: "", fillStyle: "", strokeStyle: "", font: "", textAlign: "", shadowColor: "",
-    };
-    renderSceneCanvas(ctx as unknown as CanvasRenderingContext2D, SCENE, params, palettes.monochrome, 512, 512, false, masks({ credits: CREDITS }));
-    const band = composeColophon({ credits: CREDITS }, 512, 512, 2);
-    expect(calls.find((c) => c.method === "rect")?.args).toEqual([0, 0, 512, band.bandTop]);
-    expect(calls.some((c) => c.method === "clip")).toBe(true);
-    expect(calls.filter((c) => c.method === "strokeText")).toHaveLength(0);
-    const texts = calls.filter((c) => c.method === "fillText").map((c) => c.args);
-    expect(texts.some((args) => String(args[0]).startsWith("MAP DATA ©"))).toBe(true);
-    const label = texts.find((args) => args[0] === "Santorini")!;
-    expect(Number(label[2])).toBeLessThan(band.bandTop);
+  test("canvas: clip, an opaque paper band even when transparent, credits as plain fills, plain label above", () => {
+    for (const transparent of [false, true]) {
+      const log: { method: string; args: unknown[]; op: string; style: unknown }[] = [];
+      const ctx = canvasMock(1024, 1024, {}, log);
+      renderSceneCanvas(ctx, SCENE, params, palettes.monochrome, 512, 512, transparent, masks({ credits: CREDITS }));
+      const band = composeColophon({ credits: CREDITS }, 512, 512);
+      expect(log.find((c) => c.method === "rect")?.args).toEqual([0, 0, 512, band.bandTop]);
+      expect(log.some((c) => c.method === "clip")).toBe(true);
+      const backing = log.find((c) => c.method === "fillRect" && c.args[1] === band.bandTop);
+      expect(backing).toMatchObject({ args: [0, band.bandTop, 512, band.bandHeight], op: "source-over", style: palettes.monochrome.background });
+      expect(log.filter((c) => c.method === "strokeText" && isCredit(String(c.args[0])))).toHaveLength(0);
+      const texts = log.filter((c) => c.method === "fillText").map((c) => c.args);
+      expect(texts.some((args) => String(args[0]).startsWith("MAP DATA ©"))).toBe(true);
+      const label = texts.find((args) => args[0] === "Santorini")!;
+      expect(Number(label[2])).toBeLessThan(band.bandTop);
+    }
+  });
+});
+
+describe("poster lockup legibility", () => {
+  const params: StyleParams = { ...defaultStyleParams, label: "Erg Chebbi", labelStyle: "poster" };
+  const palette: Palette = palettes.monochrome;
+
+  test("opaque: paper scrim and paper halos under the title and coordinate line", () => {
+    const svg = sceneToSvg(SCENE, params, palette, 512, 512, false, masks({ credits: CREDITS }));
+    expect(svg).toContain('fill="url(#strata-poster-scrim)"');
+    const halos = [...svg.matchAll(/<text[^>]*fill="none" stroke="([^"]+)"[^>]*>([^<]*)<\/text>/g)];
+    expect(halos.map((m) => m[2])).toEqual(["ERG CHEBBI", expect.stringContaining("ELEV")]);
+    const bg = palette.background;
+    const rgb = [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)).join(",");
+    for (const m of halos) expect(m[1]).toBe(`rgb(${rgb})`);
+    expect(svg).not.toContain("strata-lockup-mask");
+  });
+
+  test("transparent: the scrim and halos erase the art instead of painting a dark bar", () => {
+    const svg = sceneToSvg(SCENE, params, palette, 512, 512, true, masks({ credits: CREDITS }));
+    expect(svg).toContain('<mask id="strata-lockup-mask"');
+    expect(svg).toContain('mask="url(#strata-lockup-mask)"');
+    expect(svg).not.toContain('fill="url(#strata-poster-scrim)"');
+    // Only the mask carries the scrim and the halos.
+    const mask = /<mask id="strata-lockup-mask"[\s\S]*?<\/mask>/.exec(svg)![0];
+    expect(mask).toContain('fill="url(#strata-poster-scrim-mask)"');
+    expect(svg.replace(mask, "")).not.toMatch(/<text[^>]*fill="none"/);
+
+    const log: { method: string; args: unknown[]; op: string; style: unknown }[] = [];
+    renderSceneCanvas(canvasMock(1024, 1024, {}, log), SCENE, params, palette, 512, 512, true, masks({ credits: CREDITS }));
+    const scrim = log.find((c) => c.method === "fillRect" && c.op !== "source-over");
+    expect(scrim?.op).toBe("destination-out");
+    expect(log.filter((c) => c.method === "strokeText").every((c) => c.op === "destination-out")).toBe(true);
+    expect(log.filter((c) => c.method === "fillText").every((c) => c.op === "source-over")).toBe(true);
   });
 });
 
