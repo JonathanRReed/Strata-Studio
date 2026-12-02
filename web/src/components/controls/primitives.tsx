@@ -42,12 +42,14 @@ export function InfoDot({
   const generatedId = useId();
   const id = tooltipId ?? `${generatedId}-help`;
   return (
-    <span className="group relative inline-flex">
+    // On touch screens the label row gets 36 px of its own and the hit area
+    // fills it (44 × 36), so it never reaches the slider or select below.
+    <span className="group relative inline-flex items-center pointer-coarse:h-9">
       <button
         type="button"
         aria-label={`${label} help`}
         aria-describedby={id}
-        className="instrument-label press relative flex h-5 w-5 cursor-help select-none items-center justify-center rounded-full border border-hairline-2 bg-surface-2 text-ink-muted before:absolute before:-inset-[13px] before:content-[''] hover:border-ink-muted hover:text-ink"
+        className="instrument-label press relative flex h-5 w-5 cursor-help select-none items-center justify-center rounded-full border border-hairline-2 bg-surface-2 text-ink-muted before:absolute before:content-[''] pointer-coarse:before:-inset-x-[13px] pointer-coarse:before:-inset-y-[9px] hover:border-ink-muted hover:text-ink"
       >
         ?
       </button>
