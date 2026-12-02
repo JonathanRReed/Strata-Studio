@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { ControlsPanel } from "./components/ControlsPanel.tsx";
 import { MobileSheet } from "./components/MobileSheet.tsx";
 import { Stage } from "./components/Stage.tsx";
@@ -22,7 +22,8 @@ import { useTerrain } from "./app/useTerrain.ts";
 import { useOsmFeatures } from "./app/useOsmFeatures.ts";
 import { useArtworkRenderer } from "./app/useArtworkRenderer.ts";
 import { useAnimationLoop } from "./app/useAnimationLoop.ts";
-import { useExports } from "./app/useExports.ts";
+import { colophonCredits, useExports } from "./app/useExports.ts";
+import type { ColophonSpec } from "./engine/colophon.ts";
 import { usePalettes } from "./app/usePalettes.ts";
 import { useEasterEggs } from "./app/useEasterEggs.ts";
 import { useShare } from "./app/useShare.ts";
@@ -61,15 +62,23 @@ function readBootState() {
   const url = readInitialUrlState();
   const place = firstRunPlace(search);
   const preset = place ? (presets.find((p) => p.id === place.presetId) ?? null) : null;
+  // The daily piece opens as a finished poster; the visitor can switch back.
   const initialParams = preset
-    ? applyPreset(preset, getStyle(preset.styleId).defaultParams)
+    ? { ...applyPreset(preset, getStyle(preset.styleId).defaultParams), labelStyle: "poster" as const }
     : url.params;
   const selection = resolveBootSelection(
     url,
     place ? dailyFraming(place) : null,
     initialParams.aspectRatio,
   );
-  return { url, place, preset, selection, urlLocksInfluence: urlLocksInfluence(search) };
+  return {
+    url,
+    place,
+    preset,
+    initialParams,
+    selection,
+    urlLocksInfluence: urlLocksInfluence(search),
+  };
 }
 
 export default function App() {
@@ -80,15 +89,12 @@ export default function App() {
   const [styleId, setStyleId] = useState(
     boot.preset ? boot.preset.styleId : boot.url.styleId,
   );
-  const [params, setParamsState] = useState<StyleParams>(() => {
-    const initial = boot.preset
-      ? applyPreset(boot.preset, getStyle(boot.preset.styleId).defaultParams)
-      : boot.url.params;
-    return normalizeStyleParams(
-      boot.place ? { ...initial, label: boot.place.name } : initial,
-      initial,
-    );
-  });
+  const [params, setParamsState] = useState<StyleParams>(() =>
+    normalizeStyleParams(
+      boot.place ? { ...boot.initialParams, label: boot.place.name } : boot.initialParams,
+      boot.initialParams,
+    ),
+  );
   const setParams = useCallback((next: SetStateAction<StyleParams>) => {
     setParamsState((previous) => {
       const candidate = typeof next === "function" ? next(previous) : next;
@@ -144,15 +150,23 @@ export default function App() {
   const osm = useOsmFeatures({ bounds });
   const { generate: generateTerrain, invalidate: invalidateTerrain, retry: retryTerrain } = terrain;
   const { cancel: cancelOsm, fetchFeatures } = osm;
+  const loadedFeatures = osm.status.phase === "done" ? osm.features : undefined;
+
+  const colophon = useMemo<ColophonSpec>(
+    () => ({ credits: colophonCredits(loadedFeatures) }),
+    [loadedFeatures],
+  );
+
   const { previewInput, renderArtwork, notifyCanvasResized } = useArtworkRenderer({
     canvasRef,
     grid: terrain.grid,
-    features: osm.status.phase === "done" ? osm.features : undefined,
+    features: loadedFeatures,
     params,
     styleId,
     allPalettes,
     suspended: isAnimating || terrain.boundsDirty,
     isAnimating,
+    colophon,
   });
   useAnimationLoop({ canvasRef, isAnimating, input: previewInput, params, styleId, allPalettes });
 
@@ -168,8 +182,8 @@ export default function App() {
     mapZoom,
     allPalettes,
     selectedCustomPalette: customPalettes[params.palette] ?? null,
-    backgroundColor,
     capabilities,
+    colophon,
   });
   const { dismissErrors: dismissExportErrors } = exports;
   const { copiedUrl, copyUrl, copyError, dismissCopyError } = useUrlState({

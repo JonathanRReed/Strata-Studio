@@ -2,6 +2,12 @@ import { applyAlphaPreservingGrain } from "./grain.ts";
 import { composeSvgPaints, type SvgBounds, type SvgPaint } from "./svgCompositing.ts";
 import type { ArtworkMeta, Palette, StyleParams, FeatureMasks } from "./types.ts";
 import { hashSeed } from "./noise.ts";
+import {
+  COLOPHON_OPACITY,
+  COLOPHON_RULE_OPACITY,
+  composeColophon,
+  type ColophonLayout,
+} from "./colophon.ts";
 
 export type ScenePoint = { x: number; y: number };
 
@@ -186,10 +192,16 @@ export type PosterLayout = {
   ruleThickness: number;
 };
 
-export function posterLayout(width: number, height: number): PosterLayout {
+export function posterLayout(
+  width: number,
+  height: number,
+  /** Bottom edge of the artwork; the colophon band sits below it. */
+  bottom = height,
+): PosterLayout {
   const titleSize = Math.max(13, width * 0.042);
   const subSize = Math.max(9, width * 0.023);
-  const subBaseline = height - height * 0.058;
+  // Over a colophon band the lockup sits a little closer to the edge it rests on.
+  const subBaseline = bottom - height * (bottom < height ? 0.046 : 0.058);
   const ruleY = subBaseline - subSize * 1.9;
   const titleBaseline = ruleY - titleSize * 0.9;
   return {
@@ -348,8 +360,13 @@ export function composePosterTitle(
   width: number,
   height: number,
   meta?: ArtworkMeta,
+  /** Output pixels per logical unit (sizes the colophon band the lockup rests on). */
+  pixelScale?: number,
 ): PosterComposition {
-  const L = posterLayout(width, height);
+  const bottom = meta?.colophon
+    ? composeColophon(meta.colophon, width, height, pixelScale).bandTop
+    : height;
+  const L = posterLayout(width, height, bottom);
   const upper = label.toUpperCase();
   const maxWidth = width * POSTER_TITLE_MAX_MEASURE;
 
@@ -410,7 +427,7 @@ export function composePosterTitle(
     },
     meta: metaBlock,
     scrimTop,
-    scrimHeight: height - scrimTop,
+    scrimHeight: Math.max(0, bottom - scrimTop),
   };
 }
 
@@ -521,8 +538,9 @@ function drawPosterTitleBlock(
   width: number,
   height: number,
   meta?: ArtworkMeta,
+  pixelScale?: number,
 ): void {
-  const C = composePosterTitle(label, width, height, meta);
+  const C = composePosterTitle(label, width, height, meta, pixelScale);
   ctx.fillStyle = palette.foreground;
 
   // Legibility scrim: a soft ramp from transparent at the top to the
@@ -550,6 +568,55 @@ function drawPosterTitleBlock(
     ctx.globalAlpha = POSTER_META_OPACITY;
     ctx.font = `${C.meta.fontSize}px ${POSTER_META_FAMILY}`;
     fillTextTracked(ctx, C.meta.text, C.cx, C.meta.baseline, C.meta.tracking);
+  }
+  ctx.globalAlpha = 1;
+}
+
+/** Draws tracked text from its start or end edge (see fillTextTracked). */
+function fillTextTrackedFromEdge(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  x: number,
+  y: number,
+  tracking: number,
+  anchor: "start" | "end",
+): void {
+  const spaced = ctx as CanvasRenderingContext2D & { letterSpacing?: string };
+  if (typeof spaced.letterSpacing === "string") {
+    const prev = spaced.letterSpacing;
+    spaced.letterSpacing = `${tracking}px`;
+    ctx.textAlign = anchor === "start" ? "left" : "right";
+    // CSS letter-spacing trails the last glyph; an end-anchored line would
+    // otherwise sit one track short of its margin.
+    ctx.fillText(text, anchor === "start" ? x : x + tracking, y);
+    spaced.letterSpacing = prev;
+    return;
+  }
+  const chars = [...text];
+  const widths = chars.map((ch) => ctx.measureText(ch).width);
+  const total = widths.reduce((a, b) => a + b, 0) + tracking * (chars.length - 1);
+  ctx.textAlign = "left";
+  let cursor = anchor === "start" ? x : x - total;
+  for (let i = 0; i < chars.length; i++) {
+    ctx.fillText(chars[i], cursor, y);
+    cursor += widths[i] + tracking;
+  }
+}
+
+/** The colophon band: a hairline, then the credits in the coordinate face. */
+function drawColophon(
+  ctx: CanvasRenderingContext2D,
+  layout: ColophonLayout,
+  palette: Palette,
+  width: number,
+): void {
+  ctx.fillStyle = palette.foreground;
+  ctx.globalAlpha = COLOPHON_RULE_OPACITY;
+  ctx.fillRect(0, layout.rule.y, width, layout.rule.height);
+  ctx.globalAlpha = COLOPHON_OPACITY;
+  ctx.font = `${layout.fontSize}px ${POSTER_META_FAMILY}`;
+  for (const line of layout.lines) {
+    fillTextTrackedFromEdge(ctx, line.text, line.x, line.baseline, layout.tracking, line.anchor);
   }
   ctx.globalAlpha = 1;
 }
@@ -588,7 +655,17 @@ export function renderSceneCanvas(
     ctx.clearRect(0, 0, width, height);
   }
 
+  const colophon = masks?.meta?.colophon
+    ? composeColophon(masks.meta.colophon, width, height, renderScale)
+    : null;
+
   ctx.save();
+  if (colophon) {
+    // The artwork stops at the colophon band; nothing runs under the credits.
+    ctx.beginPath();
+    ctx.rect(0, 0, width, colophon.bandTop);
+    ctx.clip();
+  }
   if (params.rotation !== 0) {
     ctx.translate(width / 2, height / 2);
     ctx.rotate((params.rotation * Math.PI) / 180);
@@ -664,7 +741,7 @@ export function renderSceneCanvas(
 
   if (params.label) {
     if (params.labelStyle === "poster") {
-      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks?.meta);
+      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks?.meta, renderScale);
     } else {
       const fitted = fitLabelText(
         params.label,
@@ -676,10 +753,12 @@ export function renderSceneCanvas(
       ctx.fillStyle = palette.foreground;
       ctx.globalAlpha = 0.6;
       ctx.textAlign = "left";
-      ctx.fillText(params.label, 16, height - 16);
+      ctx.fillText(params.label, 16, (colophon?.bandTop ?? height) - 16);
       ctx.globalAlpha = 1;
     }
   }
+
+  if (colophon) drawColophon(ctx, colophon, palette, width);
 
   if (params.grain > 0) {
     applyGrain(ctx, params, width, height, renderScale, transparent);
@@ -772,8 +851,9 @@ function posterTitleSvg(
   width: number,
   height: number,
   meta?: ArtworkMeta,
+  pixelScale?: number,
 ): string {
-  const C = composePosterTitle(label, width, height, meta);
+  const C = composePosterTitle(label, width, height, meta, pixelScale);
   const fg = palette.foreground;
   const n = (v: number) => +v.toFixed(2);
   const bgRgb = hexToRgb(palette.background);
@@ -792,6 +872,23 @@ function posterTitleSvg(
   if (C.meta) {
     parts.push(
       `<text x="${n(C.cx + C.meta.tracking / 2)}" y="${n(C.meta.baseline)}" text-anchor="middle" font-family='${POSTER_META_FAMILY}' font-size="${n(C.meta.fontSize)}" letter-spacing="${n(C.meta.tracking)}" fill="${fg}" opacity="${POSTER_META_OPACITY}">${escapeXml(C.meta.text)}</text>`,
+    );
+  }
+  return `\n  ${parts.join("\n  ")}`;
+}
+
+/** SVG twin of drawColophon. */
+function colophonSvg(layout: ColophonLayout, palette: Palette, width: number): string {
+  const n = (v: number) => +v.toFixed(2);
+  const fg = palette.foreground;
+  const parts = [
+    `<rect x="0" y="${n(layout.rule.y)}" width="${n(width)}" height="${n(layout.rule.height)}" fill="${fg}" opacity="${COLOPHON_RULE_OPACITY}"/>`,
+  ];
+  for (const line of layout.lines) {
+    // letter-spacing trails the last glyph, so an end-anchored line shifts by one track.
+    const x = line.anchor === "end" ? line.x + layout.tracking : line.x;
+    parts.push(
+      `<text x="${n(x)}" y="${n(line.baseline)}" text-anchor="${line.anchor}" font-family='${POSTER_META_FAMILY}' font-size="${n(layout.fontSize)}" letter-spacing="${n(layout.tracking)}" fill="${fg}" opacity="${COLOPHON_OPACITY}">${escapeXml(line.text)}</text>`,
     );
   }
   return `\n  ${parts.join("\n  ")}`;
@@ -880,6 +977,15 @@ export function sceneToSvg(
     // original coverage. A grain rectangle would fill transparent paper.
     defs.push(`<filter id="grain" filterUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="${frequency}" numOctaves="2" seed="${hashSeed(params.seed + ":grain") % 1000}" result="noise"/><feColorMatrix in="noise" type="saturate" values="0" result="gray"/><feComponentTransfer in="gray" result="grainTint"><feFuncR type="linear" slope="${slope}" intercept="${intercept}"/><feFuncG type="linear" slope="${slope}" intercept="${intercept}"/><feFuncB type="linear" slope="${slope}" intercept="${intercept}"/><feFuncA type="linear" slope="0" intercept="${alpha}"/></feComponentTransfer><feComponentTransfer in="SourceGraphic" result="opaque"><feFuncA type="linear" slope="0" intercept="1"/></feComponentTransfer><feBlend in="grainTint" in2="opaque" mode="soft-light" result="colored"/><feComposite in="colored" in2="SourceGraphic" operator="in"/></filter>`);
   }
+  const pixelScale = (exportSize?.width ?? width) / width;
+  const colophon = masks?.meta?.colophon
+    ? composeColophon(masks.meta.colophon, width, height, pixelScale)
+    : null;
+  // The artwork stops at the colophon band (the canvas renderer clips the same rect).
+  const clipId = "strata-art-clip";
+  if (colophon) {
+    defs.push(`<clipPath id="${clipId}"><rect x="0" y="0" width="${width}" height="${+colophon.bandTop.toFixed(2)}"/></clipPath>`);
+  }
   const defsXml = defs.length > 0 ? `<defs>${defs.join("")}</defs>\n  ` : "";
 
   const rotation = params.rotation !== 0
@@ -894,8 +1000,8 @@ export function sceneToSvg(
   );
   const label = params.label
     ? params.labelStyle === "poster"
-      ? posterTitleSvg(params.label, palette, width, height, masks?.meta)
-      : `\n  <text x="16" y="${height - 16}" font-size="${+plainLabelFit.fontSize.toFixed(2)}" font-family="sans-serif" fill="${palette.foreground}" opacity="0.6">${escapeXml(params.label)}</text>`
+      ? posterTitleSvg(params.label, palette, width, height, masks?.meta, pixelScale)
+      : `\n  <text x="16" y="${+((colophon?.bandTop ?? height) - 16).toFixed(2)}" font-size="${+plainLabelFit.fontSize.toFixed(2)}" font-family="sans-serif" fill="${palette.foreground}" opacity="0.6">${escapeXml(params.label)}</text>`
     : "";
 
   const grainOpen = params.grain > 0 ? '<g filter="url(#grain)">' : "";
@@ -911,10 +1017,14 @@ export function sceneToSvg(
   // non-uniform stretch instead of letterboxing (matches the canvas path).
   const preserve = exportSize ? ' preserveAspectRatio="none"' : "";
 
+  const artOpen = colophon ? `<g clip-path="url(#${clipId})">` : "";
+  const artClose = colophon ? "</g>" : "";
+  const colophonXml = colophon ? colophonSvg(colophon, palette, width) : "";
+
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="0 0 ${width} ${height}"${preserve}>
   ${defsXml}${grainOpen}${bgRect}
-  <g${rotation}>
+  ${artOpen}<g${rotation}>
     ${paths}
-  </g>${label}${grainClose}
+  </g>${artClose}${label}${colophonXml}${grainClose}
 </svg>`;
 }

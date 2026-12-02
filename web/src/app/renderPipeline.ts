@@ -1,6 +1,7 @@
 import { buildFeatureMasks } from "../engine/maskRasterizer.ts";
 import { cropGridToAspect, normalizeGrid } from "../engine/grid.ts";
 import { createNoise } from "../engine/noise.ts";
+import type { ColophonSpec } from "../engine/colophon.ts";
 import type {
   ArtworkInput,
   ArtworkMeta,
@@ -59,6 +60,8 @@ export type BuildArtworkInputOptions = {
   height: number;
   /** Skip mask rasterization (the placeholder render passes features but no masks). */
   skipMasks?: boolean;
+  /** Credits band along the bottom edge (preview and every export share it). */
+  colophon?: ColophonSpec;
 };
 
 /**
@@ -73,9 +76,12 @@ export function buildArtworkInput({
   width,
   height,
   skipMasks,
+  colophon,
 }: BuildArtworkInputOptions): ArtworkInput {
   const croppedGrid = cropGridToAspect(grid, width, height);
-  const meta = buildArtworkMeta(croppedGrid);
+  const meta: ArtworkMeta = colophon
+    ? { ...buildArtworkMeta(croppedGrid), colophon }
+    : buildArtworkMeta(croppedGrid);
   let masks: FeatureMasks;
   if (features && !skipMasks) {
     const { maskW, maskH } = getMaskDimensions(width, height);
