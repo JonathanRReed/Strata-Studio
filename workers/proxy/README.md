@@ -58,7 +58,7 @@ Transient failures use deterministic JSON with a request ID and `no-store`:
 }
 ```
 
-Statuses 429, 502, 503, and 504 include a bounded `Retry-After`. Upstream request signals inherit caller aborts, per-upstream deadlines, and whole-route deadlines through complete body consumption. Overpass responses receive long cache headers only after a bounded 200 body has a JSON media type, valid JSON syntax, the required `elements` array, and client-safe element shapes. Terrain 200s must be bounded, structurally valid 256×256 PNGs; cached 404s discard upstream error bodies.
+Statuses 429, 502, 503, and 504 include a bounded `Retry-After`. Upstream request signals inherit caller aborts, per-upstream deadlines, and whole-route deadlines through complete body consumption. Overpass responses receive long cache headers only after a bounded 200 body has a JSON media type, valid JSON syntax, the required `elements` array, and client-safe element shapes. Terrain 200s must be bounded and structurally valid: 512×512 GeoTIFFs (2 MB at most) on `/terrain-geotiff`, 256×256 PNGs (1 MB at most) on the legacy `/terrain`. Cached 404s discard upstream error bodies.
 
 Logs contain only `requestId`, route, fixed upstream label, status, duration, and retry count. URLs, origins, bbox values, queries, bodies, and upstream response payloads are not logged.
 
