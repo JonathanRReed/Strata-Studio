@@ -4,7 +4,8 @@
  * the number is a pure function of the date, on the same UTC day basis as
  * dailyPlace().
  */
-import type { GeoBounds, StyleParams } from "../engine/types.ts";
+import { useState } from "react";
+import type { AnimationMode, GeoBounds, StyleParams } from "../engine/types.ts";
 import { geoBoundsEquivalent } from "./stateSafety.ts";
 
 const DAY_MS = 86_400_000;
@@ -40,6 +41,7 @@ export function dailyEditionLine(date: Date): string | null {
 /**
  * Params that only change how the piece is presented or exported, not the
  * piece itself: the label treatment, transparency, and animation playback.
+ * The animation mode is checked separately: some modes redraw the piece.
  */
 const PRESENTATION_KEYS = new Set<keyof StyleParams>([
   "labelStyle",
@@ -48,6 +50,12 @@ const PRESENTATION_KEYS = new Set<keyof StyleParams>([
   "animationMode",
   "animationSpeed",
 ]);
+
+/**
+ * Drift regenerates the strata on every frame and parallax moves them, so the
+ * frames are no longer the edition. Draw reveals the same lines.
+ */
+const GEOMETRY_ANIMATIONS = new Set<AnimationMode>(["drift", "parallax"]);
 
 export type DailyPiece = {
   placeId: string | null;
@@ -64,10 +72,24 @@ export type DailyPiece = {
  */
 export function isUntouchedDailyPiece(current: DailyPiece, daily: DailyPiece): boolean {
   if (current.placeId !== daily.placeId || current.styleId !== daily.styleId) return false;
+  if (GEOMETRY_ANIMATIONS.has(current.params.animationMode)) return false;
   if (!geoBoundsEquivalent(current.bounds, daily.bounds)) return false;
   for (const key of Object.keys(daily.params) as (keyof StyleParams)[]) {
     if (PRESENTATION_KEYS.has(key)) continue;
     if (current.params[key] !== daily.params[key]) return false;
   }
   return true;
+}
+
+/**
+ * The edition for this session: true while the piece is untouched, and false
+ * for good once it is not. Restoring a value or picking today's place again
+ * does not bring the edition back; the piece became the visitor's.
+ */
+export function useDailyEditionLatch(untouched: boolean): boolean {
+  const [ended, setEnded] = useState(false);
+  // Derived during render (React's "store information from previous renders"
+  // pattern), so the latch holds from the very render that touched it.
+  if (!untouched && !ended) setEnded(true);
+  return untouched && !ended;
 }

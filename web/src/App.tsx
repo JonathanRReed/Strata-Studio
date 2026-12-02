@@ -26,6 +26,7 @@ import { colophonCredits, colophonShortCredits, useExports } from "./app/useExpo
 import {
   dailyEditionLine,
   isUntouchedDailyPiece,
+  useDailyEditionLatch,
   type DailyPiece,
 } from "./app/dailyEdition.ts";
 import type { ColophonSpec } from "./engine/colophon.ts";
@@ -174,10 +175,12 @@ export default function App() {
   }, [dailyPiece]);
   const current: DailyPiece = { placeId: activePlaceId, bounds, styleId, params };
   // The automatic influence bump (features arriving) does not make it theirs.
-  const isDailyEdition =
+  // Once it is theirs it stays theirs for the session (latched).
+  const isDailyEdition = useDailyEditionLatch(
     !!dailyPiece &&
-    (isUntouchedDailyPiece(current, dailyPiece) ||
-      (!!dailyPieceAfterBump && isUntouchedDailyPiece(current, dailyPieceAfterBump)));
+      (isUntouchedDailyPiece(current, dailyPiece) ||
+        (!!dailyPieceAfterBump && isUntouchedDailyPiece(current, dailyPieceAfterBump))),
+  );
   const editionLine = isDailyEdition ? dailyEditionLine(boot.today) : null;
   const colophon = useMemo<ColophonSpec>(
     () => ({
