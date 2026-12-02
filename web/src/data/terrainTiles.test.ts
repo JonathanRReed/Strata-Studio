@@ -399,8 +399,11 @@ describe("terrain provider request policy", () => {
       tileLoader: loader,
     });
 
+    // Both loads share every tile request (the frame plus the artifact
+    // filter's neighbourhood).
+    const tiles = tileCountForFetch(bounds, 64, 256);
     await flushMicrotasks();
-    expect(calls).toBe(2);
+    expect(calls).toBe(tiles);
     runtime.advance(100);
     expect(await previewRejection).toMatchObject({ kind: "operation-deadline" });
 
@@ -408,7 +411,7 @@ describe("terrain provider request policy", () => {
       resolve(new Response(null, { status: 200 }));
     }
     await expect(exportLoad).resolves.toMatchObject({ width: 64, height: 64 });
-    expect(calls).toBe(2);
+    expect(calls).toBe(tiles);
   });
 
   test("serves cache hits offline and fails cache misses without network calls", async () => {
@@ -446,6 +449,8 @@ describe("terrain grid failure aggregation", () => {
     east: -122.35,
     south: 37.7,
   };
+  /** The frame plus the artifact filter's neighbourhood, at the loaders' 256 px tiles. */
+  const TILES = tileCountForFetch(bounds, 64, 256);
 
   test("rejects a pre-aborted grid operation before invoking any tile loader", async () => {
     const caller = new AbortController();
@@ -481,7 +486,7 @@ describe("terrain grid failure aggregation", () => {
   });
 
   test("rejects partial coverage with diagnostics rather than inventing zero elevations", async () => {
-    expect(tileCountForFetch(bounds, 64)).toBe(2);
+    expect(TILES).toBeGreaterThan(1);
     let calls = 0;
     let diagnostics: { totalTiles: number; failedTiles: number } | undefined;
     const pending = fetchTerrain(bounds, 64, undefined, {
@@ -498,7 +503,7 @@ describe("terrain grid failure aggregation", () => {
     });
 
     await expect(pending).rejects.toMatchObject({kind:"incomplete-terrain"});
-    expect(diagnostics).toEqual({ totalTiles: 2, failedTiles: 1 });
+    expect(diagnostics).toEqual({ totalTiles: TILES, failedTiles: 1 });
   });
 
   test("reports incomplete coverage for a tile-local deadline, not an outer abort", async () => {
@@ -523,7 +528,7 @@ describe("terrain grid failure aggregation", () => {
     });
 
     await expect(pending).rejects.toMatchObject({kind:"incomplete-terrain"});
-    expect(diagnostics).toEqual({ totalTiles: 2, failedTiles: 1 });
+    expect(diagnostics).toEqual({ totalTiles: TILES, failedTiles: 1 });
   });
 
   test("reports diagnostics and fails when all tiles fail", async () => {
@@ -540,6 +545,6 @@ describe("terrain grid failure aggregation", () => {
     });
 
     await expect(pending).rejects.toBeInstanceOf(TerrainLoadError);
-    expect(diagnostics).toEqual({ totalTiles: 2, failedTiles: 2 });
+    expect(diagnostics).toEqual({ totalTiles: TILES, failedTiles: TILES });
   });
 });

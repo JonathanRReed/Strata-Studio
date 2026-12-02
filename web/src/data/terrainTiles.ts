@@ -6,7 +6,7 @@ import {
 } from "../engine/projection.ts";
 import type { ElevationGrid, GeoBounds } from "../engine/types.ts";
 import { getTile, setTile } from "./cache.ts";
-import { despikeTerrainWindow, spikeThresholdMeters } from "./terrainDespike.ts";
+import { DESPIKE_MARGIN, despikeTerrainWindow } from "./terrainDespike.ts";
 import {
   abortErrorFromSignal,
   AttemptBudget,
@@ -551,11 +551,13 @@ function computeTileRange(bounds: GeoBounds, dimensions: TerrainGridDimensions, 
     minY,
     maxY,
     // Scalar GeoTIFF samples are pixel-centered. Include every integer sample
-    // needed by bilinear interpolation, even just beyond the selected tile.
-    minTx: tileForPixel(Math.floor(minX - 0.5)),
-    maxTx: tileForPixel(Math.ceil(maxX - 0.5)),
-    minTy: tileForPixel(Math.floor(minY - 0.5)),
-    maxTy: tileForPixel(Math.ceil(maxY - 0.5)),
+    // needed by bilinear interpolation, even just beyond the selected tile,
+    // plus the neighbourhood the artifact filter reads around them, so the
+    // filtered values do not depend on where the tile seams fall.
+    minTx: tileForPixel(Math.floor(minX - 0.5) - DESPIKE_MARGIN),
+    maxTx: tileForPixel(Math.ceil(maxX - 0.5) + DESPIKE_MARGIN),
+    minTy: tileForPixel(Math.floor(minY - 0.5) - DESPIKE_MARGIN),
+    maxTy: tileForPixel(Math.ceil(maxY - 0.5) + DESPIKE_MARGIN),
   };
 }
 
@@ -674,29 +676,22 @@ export async function fetchTerrain(
       if (!tile) throw new Error("Required terrain interpolation tile is missing");
       return tile[(y - ty * tileSize) * tileSize + x - tx * tileSize];
     };
-    // Copy the source samples the frame reads (plus a despike margin, within
-    // the loaded tiles) and clear raster artifacts before sampling, so the
-    // grid, its elevation range and the caption describe real terrain.
-    const margin = 2;
-    const clampX = (x: number) => Math.max(minTx * tileSize, Math.min((maxTx + 1) * tileSize - 1, x));
-    const clampY = (y: number) => Math.max(minTy * tileSize, Math.min((maxTy + 1) * tileSize - 1, y));
-    const x0 = clampX(Math.floor(Math.max(0, minX - 0.5)) - margin);
-    const x1 = clampX(Math.ceil(Math.min(worldLastSample, maxX - 0.5)) + margin);
-    const y0 = clampY(Math.floor(Math.max(0, minY - 0.5)) - margin);
-    const y1 = clampY(Math.ceil(Math.min(worldLastSample, maxY - 0.5)) + margin);
+    // Copy the source samples the frame reads, plus the neighbourhood the
+    // artifact filter reads around them (clamped only at the world's edge),
+    // and clear raster artifacts before sampling, so the grid, its elevation
+    // range and the caption describe real terrain.
+    const clampWorld = (pixel: number) => Math.max(0, Math.min(worldLastSample, pixel));
+    const x0 = clampWorld(Math.floor(Math.max(0, minX - 0.5)) - DESPIKE_MARGIN);
+    const x1 = clampWorld(Math.ceil(Math.min(worldLastSample, maxX - 0.5)) + DESPIKE_MARGIN);
+    const y0 = clampWorld(Math.floor(Math.max(0, minY - 0.5)) - DESPIKE_MARGIN);
+    const y1 = clampWorld(Math.ceil(Math.min(worldLastSample, maxY - 0.5)) + DESPIKE_MARGIN);
     const windowWidth = x1 - x0 + 1;
     const windowHeight = y1 - y0 + 1;
     const source = new Float32Array(windowWidth * windowHeight);
     for (let y = y0; y <= y1; y++) {
       for (let x = x0; x <= x1; x++) source[(y - y0) * windowWidth + x - x0] = readTileSample(x, y);
     }
-    const centerLatitude = (normalized.north + normalized.south) / 2;
-    const { data: clean } = despikeTerrainWindow(
-      source,
-      windowWidth,
-      windowHeight,
-      spikeThresholdMeters(zoom, centerLatitude, tileSize),
-    );
+    const { data: clean } = despikeTerrainWindow(source, windowWidth, windowHeight);
     const readSample = (x: number, y: number): number =>
       clean[(Math.min(y1, Math.max(y0, y)) - y0) * windowWidth + Math.min(x1, Math.max(x0, x)) - x0];
     for (let row = 0; row < grid.height; row++) {
