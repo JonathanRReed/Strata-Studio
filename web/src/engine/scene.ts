@@ -997,11 +997,12 @@ export function renderSceneCanvas(
     }
   }
 
-  if (colophon) drawColophon(ctx, colophon, palette, width);
-
   if (params.grain > 0) {
     applyGrain(ctx, params, width, height, renderScale, transparent);
   }
+
+  // After the grain, so the credits' checked contrast is what is delivered.
+  if (colophon) drawColophon(ctx, colophon, palette, width);
 
   ctx.restore();
 }
@@ -1323,12 +1324,13 @@ export function sceneToSvg(
   const maskAttr = poster?.artMask ? ' mask="url(#strata-lockup-mask)"' : "";
   const artOpen = colophon || maskAttr ? `<g${colophon ? ` clip-path="url(#${clipId})"` : ""}${maskAttr}>` : "";
   const artClose = artOpen ? "</g>" : "";
+  // Outside the grain filter, so the credits' checked contrast is what is delivered.
   const colophonXml = colophon ? colophonSvg(colophon, palette, width) : "";
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${outW}" height="${outH}" viewBox="0 0 ${width} ${height}"${preserve}>
   ${defsXml}${grainOpen}${bgRect}
   ${artOpen}<g${rotation}>
     ${paths}
-  </g>${artClose}${label}${colophonXml}${grainClose}
+  </g>${artClose}${label}${grainClose}${colophonXml}
 </svg>`;
 }

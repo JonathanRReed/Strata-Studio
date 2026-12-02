@@ -233,6 +233,62 @@ describe("colophon rendering", () => {
   });
 });
 
+describe("grain never reaches the credits", () => {
+  const params: StyleParams = { ...defaultStyleParams, label: "Santorini", labelStyle: "poster", grain: 0.6 };
+
+  test("SVG: the colophon sits outside the grain filter", () => {
+    for (const transparent of [false, true]) {
+      const svg = sceneToSvg(SCENE, params, palettes.monochrome, 512, 512, transparent, masks({ credits: CREDITS, edition: EDITION }));
+      const grainStart = svg.indexOf('<g filter="url(#grain)">');
+      expect(grainStart).toBeGreaterThan(-1);
+      // The grain group closes before the band begins.
+      const band = composeColophon({ credits: CREDITS, edition: EDITION }, 512, 512);
+      const bandAt = svg.indexOf(`<rect x="0" y="${+band.bandTop.toFixed(2)}"`);
+      expect(bandAt).toBeGreaterThan(grainStart);
+      const grained = svg.slice(grainStart, bandAt);
+      const opens = (grained.match(/<g[\s>]/g) ?? []).length;
+      const closes = (grained.match(/<\/g>/g) ?? []).length;
+      expect(closes).toBe(opens);
+      expect(svg.slice(bandAt)).not.toContain("filter=");
+      expect(svg.slice(bandAt)).toContain("MAP DATA © OPENSTREETMAP CONTRIBUTORS");
+    }
+  });
+
+  test("canvas: the band and its credits are drawn after the grain", () => {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, "document");
+    const noise = {
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) }),
+        putImageData() {},
+      }),
+    };
+    Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: () => noise } });
+    try {
+      for (const transparent of [false, true]) {
+        const log: { method: string; args: unknown[]; op: string; style: unknown }[] = [];
+        const ctx = canvasMock(1024, 1024, {}, log) as unknown as Record<string, unknown>;
+        for (const method of ["drawImage", "putImageData"]) {
+          ctx[method] = (...args: unknown[]) => log.push({ method, args, op: String(ctx.globalCompositeOperation), style: null });
+        }
+        ctx.getImageData = (_x: number, _y: number, w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4) });
+        renderSceneCanvas(ctx as unknown as CanvasRenderingContext2D, SCENE, params, palettes.monochrome, 512, 512, transparent, masks({ credits: CREDITS }));
+        const band = composeColophon({ credits: CREDITS }, 512, 512);
+        const lastGrain = log.findLastIndex((c) => c.method === (transparent ? "putImageData" : "drawImage"));
+        const backing = log.findIndex((c) => c.method === "fillRect" && c.args[1] === band.bandTop);
+        const credit = log.findIndex((c) => c.method === "fillText" && String(c.args[0]).startsWith("MAP DATA ©"));
+        expect(lastGrain).toBeGreaterThan(-1);
+        expect(backing).toBeGreaterThan(lastGrain);
+        expect(credit).toBeGreaterThan(backing);
+      }
+    } finally {
+      if (previous) Object.defineProperty(globalThis, "document", previous);
+      else Reflect.deleteProperty(globalThis, "document");
+    }
+  });
+});
+
 describe("poster lockup legibility", () => {
   const params: StyleParams = { ...defaultStyleParams, label: "Erg Chebbi", labelStyle: "poster" };
   const palette: Palette = palettes.monochrome;
