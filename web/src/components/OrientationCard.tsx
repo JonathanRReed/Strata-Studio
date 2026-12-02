@@ -27,20 +27,24 @@ export function OrientationCard({
     onCustomizeArtwork(event.currentTarget);
   };
 
-  // Below lg the card sits in the stage's scrolling flow, just below the
-  // first screen (its top margin is the map locator's reserved band), so the
-  // artwork keeps its full width and the card never covers the caption or
-  // the locator. Its DOM position (first in the stage) keeps it first in
-  // focus order.
+  // Placement follows the stage's bottom band, the strip the map locator
+  // owns below lg (Stage renders the card after the caption there, so focus
+  // order matches what is seen):
+  // - phone: in the stage's scrolling flow, beside the locator, so the top
+  //   of the card shows on the first screen and the rest scrolls up into it;
+  // - md to lg: one compact row pinned in the band beside the locator, fully
+  //   in view on arrival, clear of the artwork, the caption, the locator and
+  //   the STRATA corner mark;
+  // - lg: fixed at the top left, over the controls rail.
   return (
     <aside
       aria-labelledby="orientation-title"
-      className="enter-card relative z-20 order-last mt-[144px] w-full max-w-[24rem] shrink-0 rounded-sm border border-hairline-2 bg-surface p-4 shadow-[0_16px_48px_rgba(0,0,0,0.55)] lg:fixed lg:left-4 lg:top-4 lg:order-none lg:mt-0 lg:w-[22rem]"
+      className="enter-card relative z-20 ml-[124px] mt-3 max-w-[24rem] shrink-0 self-stretch rounded-sm border border-hairline-2 bg-surface p-4 shadow-[0_16px_48px_rgba(0,0,0,0.55)] md:absolute md:bottom-3 md:left-[140px] md:m-0 md:flex md:w-[min(40rem,calc(100%-216px))] md:max-w-none md:items-center md:gap-4 md:p-3 md:pr-12 lg:fixed lg:bottom-auto lg:left-4 lg:top-4 lg:block lg:w-[22rem] lg:p-4 lg:pr-4"
     >
-      <div className="flex items-start justify-between gap-3">
-        <div>
+      <div className="flex items-start justify-between gap-3 md:min-w-0 md:flex-1 lg:flex-none">
+        <div className="min-w-0">
           {edition && (
-            <p className="instrument-label mb-1.5 text-ink-muted">{edition}</p>
+            <p className="instrument-label mb-1.5 text-ink-muted md:mb-1 lg:mb-1.5">{edition}</p>
           )}
           <h2 id="orientation-title" className="display text-[13px] tracking-[0.06em] text-ink">
             Your Daily Strata is ready
@@ -53,15 +57,16 @@ export function OrientationCard({
           type="button"
           onClick={onDismiss}
           aria-label="Dismiss getting started guide"
-          className="press -m-2 flex h-11 w-11 shrink-0 items-center justify-center text-ink-muted hover:text-ink"
+          className="press -m-2 flex h-11 w-11 shrink-0 items-center justify-center text-ink-muted hover:text-ink md:absolute md:right-1 md:top-1 md:m-0 lg:static lg:-m-2"
         >
           <span aria-hidden="true">✕</span>
         </button>
       </div>
-      <p className="mt-3 text-[12px] leading-snug text-ink-muted">
+      {/* The caption's hint line says the same just above the band at md. */}
+      <p className="mt-3 text-[12px] leading-snug text-ink-muted md:hidden lg:block">
         Pan or zoom to change the exported area automatically, or tune the artwork controls.
       </p>
-      <div className="mt-3 grid grid-cols-2 gap-2">
+      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(9.5rem,1fr))] gap-2 md:mt-0 md:flex md:shrink-0 lg:mt-3 lg:grid lg:grid-cols-2">
         <button type="button" onClick={choose} className={secondaryButtonClass}>
           Choose your place
         </button>
