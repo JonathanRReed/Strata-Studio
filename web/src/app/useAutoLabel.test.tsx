@@ -275,3 +275,44 @@ describe("curated boot names", () => {
     expect(labels.filter((name) => name !== "Big Sur")).toEqual([]);
   });
 });
+
+describe("curated names across reframes", () => {
+  test("an aspect change around the same centre keeps the curated name", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Mariposa County";
+    };
+    const labels: string[] = [];
+    const square = grid({ west: -119.57, east: -119.52, north: 37.758, south: 37.718 });
+    const tall = grid({ west: -119.556, east: -119.534, north: 37.758, south: 37.718 });
+    const elsewhere = grid({ west: -119.47, east: -119.42, north: 37.758, south: 37.718 });
+    function Curated({ terrain }: { terrain: ElevationGrid }) {
+      useAutoLabel({
+        grid: terrain,
+        label: "Yosemite Valley",
+        initialCuratedName: "Yosemite Valley",
+        initialCuratedCenter: [-119.545, 37.738],
+        onAutoLabel: (name) => labels.push(name),
+        reverseGeocode: geocoder,
+      });
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Curated terrain={square} />);
+    });
+    await act(async () => {
+      renderer.update(<Curated terrain={tall} />);
+    });
+    expect(geocodes).toBe(0);
+    expect(labels.filter((name) => name !== "Yosemite Valley")).toEqual([]);
+    // Moving the frame away is a new place: the name is geocoded again.
+    await act(async () => {
+      renderer.update(<Curated terrain={elsewhere} />);
+      await Promise.resolve();
+    });
+    expect(geocodes).toBe(1);
+    act(() => renderer.unmount());
+  });
+});

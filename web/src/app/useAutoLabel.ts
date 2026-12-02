@@ -111,9 +111,10 @@ export function useAutoLabel({
     const { lat, lng } = boundsCenter(grid.bounds);
     const key = centerCacheKey(lat, lng);
     const pendingCurated = pendingCuratedRef.current;
-    pendingCuratedRef.current = null;
     // Compared by distance, not by the rounded cache key: a curated centre on
-    // a rounding edge (36.265, 12.335) must still match its own settle.
+    // a rounding edge (36.265, 12.335) must still match its own settle. The
+    // name holds for every settle at that centre (an aspect change reframes
+    // around the same centre) and is dropped once a settle lands elsewhere.
     if (
       pendingCurated &&
       Math.abs(pendingCurated.center[1] - lat) < CURATED_CENTER_TOLERANCE &&
@@ -122,6 +123,7 @@ export function useAutoLabel({
       apply(pendingCurated.name);
       return;
     }
+    pendingCuratedRef.current = null;
     if (!shouldAutoFill(labelRef.current, lastAutoRef.current)) return;
 
     activeCenterKeyRef.current = key;
