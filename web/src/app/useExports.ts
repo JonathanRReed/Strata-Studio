@@ -9,10 +9,11 @@ import {
 import { OSM_ATTRIBUTION } from "../data/osmOverpass.ts";
 import { renderStyleCanvas, renderStyleSvg } from "../studios/registry.ts";
 import {
+  canvasToPngBlob,
   createOffscreenCanvas,
   downloadSvgWithAttribution,
-  pngBlobWithAttribution,
   startBlobDownload,
+  withPngDpi,
   throwIfExportAborted,
   type DownloadReceipt,
 } from "../engine/export.ts";
@@ -44,9 +45,51 @@ import {
 import type { CustomPaletteEntry } from "../presets/customPalettes.ts";
 import { osmQueryKey } from "./useOsmFeatures.ts";
 import { SHARE_LONG_EDGE } from "./shareSpec.ts";
+import type { ColophonSpec } from "../engine/colophon.ts";
+
+const COLOPHON_TERRAIN_CREDIT =
+  "Terrain: Tilezen, AWS Open Data (USGS, NASA SRTM and other sources)";
+const COLOPHON_SHORT_TERRAIN_CREDIT = "Terrain: Tilezen, AWS";
+
+function sameColophon(a: ColophonSpec | undefined, b: ColophonSpec): boolean {
+  const same = (x: string[] = [], y: string[] = []) =>
+    x.length === y.length && x.every((value, index) => value === y[index]);
+  return (
+    !!a &&
+    (a.edition ?? null) === (b.edition ?? null) &&
+    !!a.compact === !!b.compact &&
+    same(a.credits, b.credits) &&
+    same(a.shortCredits, b.shortCredits)
+  );
+}
 
 export function mapAttribution(features?: GeoFeatureCollection): string {
   return `Map data © ${OSM_ATTRIBUTION}${features?.source?.kind === "openfreemap-tiles" ? " | © OpenMapTiles" : ""} | ${TERRAIN_ATTRIBUTION}`;
+}
+
+/**
+ * The same credits, set in the poster colophon: the map credits as written,
+ * the terrain credit without the format name. The SVG metadata keeps the
+ * full mapAttribution() text.
+ */
+export function colophonCredits(features?: GeoFeatureCollection): string[] {
+  return [
+    `Map data © ${OSM_ATTRIBUTION}`,
+    ...(features?.source?.kind === "openfreemap-tiles" ? ["© OpenMapTiles"] : []),
+    COLOPHON_TERRAIN_CREDIT,
+  ].map((credit) => credit.toUpperCase());
+}
+
+/**
+ * The compact colophon on animation frames (512 px): the same three sources,
+ * named in fewer characters so the band stays near a tenth of the frame.
+ */
+export function colophonShortCredits(features?: GeoFeatureCollection): string[] {
+  return [
+    `© ${OSM_ATTRIBUTION}`,
+    ...(features?.source?.kind === "openfreemap-tiles" ? ["© OpenMapTiles"] : []),
+    COLOPHON_SHORT_TERRAIN_CREDIT,
+  ].map((credit) => credit.toUpperCase());
 }
 const STATIC_EXPORT_DEADLINE_MS = 75_000;
 const ANIMATION_EXPORT_DEADLINE_MS = 180_000;
@@ -92,8 +135,8 @@ export function useExports({
   mapZoom,
   allPalettes,
   selectedCustomPalette,
-  backgroundColor,
   capabilities,
+  colophon,
 }: {
   bounds: GeoBounds;
   /** Current non-stale preview data; sharing can reuse it without terrain work. */
@@ -107,8 +150,9 @@ export function useExports({
   mapZoom: number;
   allPalettes: Record<string, Palette>;
   selectedCustomPalette?: CustomPaletteEntry | null;
-  backgroundColor: string;
   capabilities: CapabilityMatrix;
+  /** Credits band (and edition line) shared with the preview. */
+  colophon: ColophonSpec;
 }) {
   const [status, setStatus] = useState<ExportStatus>({ phase: "idle" });
   const [animationStatus, setAnimationStatus] = useState<AnimationExportStatus>({ phase: "idle" });
@@ -203,7 +247,8 @@ export function useExports({
         previewInput.width === logical.width &&
         previewInput.height === logical.height &&
         previewInput.seed === params.seed &&
-        previewInput.features === currentFeatures
+        previewInput.features === currentFeatures &&
+        sameColophon(previewInput.masks?.meta?.colophon, colophon)
           ? previewInput
           : null;
       let input = matchingPreviewInput;
@@ -230,6 +275,7 @@ export function useExports({
           params,
           width: logical.width,
           height: logical.height,
+          colophon,
         });
       }
       report?.("rendering", `Rendering ${width}×${height} PNG…`);
@@ -238,14 +284,9 @@ export function useExports({
       const { canvas, ctx } = createOffscreenCanvas(width, height);
       renderStyleCanvas(styleId, ctx, input, params, allPalettes, params.transparent);
       throwIfExportAborted(signal);
-      const blob = await pngBlobWithAttribution(
-        canvas,
-        mapAttribution(currentFeatures),
-        backgroundColor,
-        width / logical.width,
-        dpi,
-        signal,
-      );
+      // The credits are already set in the colophon band.
+      let blob = await canvasToPngBlob(canvas, signal);
+      if (dpi) blob = await withPngDpi(blob, dpi, signal);
       return {
         blob,
         filename: exportFilename(styleId, params.seed, width, height, "png"),
@@ -255,9 +296,9 @@ export function useExports({
     },
     [
       allPalettes,
-      backgroundColor,
       bounds,
       capabilities.pngExport,
+      colophon,
       currentFeatures,
       params,
       previewInput,
@@ -385,8 +426,9 @@ export function useExports({
           params,
           width: logical.width,
           height: logical.height,
+          colophon,
         });
-        if (params.label && params.labelStyle === "poster") await ensurePosterFonts(operation.signal);
+        await ensurePosterFonts(operation.signal);
         let svg = renderStyleSvg(styleId, input, params, allPalettes, params.transparent, { width, height });
         svg = await embedPosterFonts(svg, operation.signal);
         operation.throwIfAborted();
@@ -395,7 +437,6 @@ export function useExports({
           svg,
           filename,
           mapAttribution(currentFeatures),
-          backgroundColor,
           operation.signal,
         );
         trackReceipt(receipt);
@@ -424,10 +465,10 @@ export function useExports({
     },
     [
       allPalettes,
-      backgroundColor,
       beginStaticOperation,
       bounds,
       capabilities.svgExport,
+      colophon,
       confirmLargeExport,
       currentFeatures,
       holdStatus,
@@ -531,8 +572,9 @@ export function useExports({
           params,
           width,
           height,
+          // Animation frames are 512 px: the compact colophon.
+          colophon: { ...colophon, compact: true },
         });
-        input.attribution = mapAttribution(currentFeatures);
         const onProgress: ExportProgress = (progress, note) => {
           if (
             !operation.signal.aborted &&
@@ -578,6 +620,7 @@ export function useExports({
       bounds,
       capabilities,
       clearStatusTimer,
+      colophon,
       confirmLargeExport,
       currentFeatures,
       holdStatus,

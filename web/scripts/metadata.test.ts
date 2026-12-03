@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const origin = "https://stratastudio.jonathanrreed.com/";
-const description = "Turn any place on Earth into poster art. Real terrain and OpenStreetMap data rendered as contours, ridgelines, waveforms, and flow fields. Free, in your browser, with no account.";
+// States the frame limit: the app cannot render "any place on Earth" at any size.
+const description = "Turn a real place into poster art: frame up to 25 km² anywhere on Earth and its terrain and OpenStreetMap data are rendered as contours, ridgelines, waveforms, and flow fields. Free, in your browser, with no account.";
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const match = html.match(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/);
 if (!match) throw new Error("Site structured data is missing");

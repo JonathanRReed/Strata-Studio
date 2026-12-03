@@ -1,8 +1,10 @@
 # Strata Studio
 
-> Strata Studio turns any place on Earth into poster art. It pulls real terrain and OpenStreetMap street data and renders it as waveforms, contours, and ridgelines. Free, in the browser, no account.
+> Strata Studio turns a real place into poster art. It pulls real terrain and OpenStreetMap street data and renders it as waveforms, contours, and ridgelines. Free, in the browser, no account.
 
-Made by Jonathan R. Reed. Everything renders client-side, and the same settings plot the same poster again, so a piece can be reproduced instead of only re-rolled. Exports include raster and animated output.
+Made by Jonathan R. Reed. Everything renders client-side, and the same settings plot the same poster again, so a piece can be reproduced instead of only re-rolled. Exports include PNG, SVG and animated output.
+
+A frame can sit anywhere on Earth but is limited to 25 km², 25 km on a side and 16 map tiles, because the street, building and water data for it has to load before the poster exports. Each day a curated place opens as the Daily Strata piece.
 
 ## Pages
 
@@ -14,7 +16,8 @@ Made by Jonathan R. Reed. Everything renders client-side, and the same settings 
 ## Data sources
 
 - [OpenStreetMap](https://www.openstreetmap.org/copyright): Street and feature data, used under the ODbL.
-- [OpenFreeMap](https://openfreemap.org/): Vector tile hosting for the map view.
+- [OpenFreeMap](https://openfreemap.org/): Vector tile hosting for the map view, and the z14 tile snapshots the poster's streets, buildings and water come from (© OpenMapTiles).
+- [Terrain Tiles on AWS Open Data](https://registry.opendata.aws/terrain-tiles/): Tilezen scalar GeoTIFF elevation, from USGS, NASA SRTM and other sources.
 - [Nominatim](https://nominatim.openstreetmap.org/): Place search and geocoding.
 
 ## Policies

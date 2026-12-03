@@ -1,3 +1,4 @@
+import type { ColophonSpec } from "./colophon.ts";
 export type GeoBounds = {
   north: number;
   south: number;
@@ -50,6 +51,8 @@ export type ArtworkMeta = {
   bounds: GeoBounds;
   /** Elevation range of the cropped grid, in the grid's units (meters). */
   elevation: { min: number; max: number };
+  /** Credits (and edition line) set in a band along the bottom edge. */
+  colophon?: ColophonSpec;
 };
 
 export type AnimationMode = "none" | "drift" | "draw" | "parallax";
@@ -135,8 +138,6 @@ export type GeoGeometry =
   | { type: "MultiPolygon"; coordinates: [number, number][][][] };
 
 export type ArtworkInput = {
-  /** Export-only source credit, also retained on animated frames. */
-  attribution?: string;
   bounds: GeoBounds;
   elevationGrid: ElevationGrid;
   features?: GeoFeatureCollection;

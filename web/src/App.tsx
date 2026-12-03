@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { ControlsPanel } from "./components/ControlsPanel.tsx";
 import { MobileSheet } from "./components/MobileSheet.tsx";
 import { Stage } from "./components/Stage.tsx";
@@ -22,7 +22,14 @@ import { useTerrain } from "./app/useTerrain.ts";
 import { useOsmFeatures } from "./app/useOsmFeatures.ts";
 import { useArtworkRenderer } from "./app/useArtworkRenderer.ts";
 import { useAnimationLoop } from "./app/useAnimationLoop.ts";
-import { useExports } from "./app/useExports.ts";
+import { dailyBootParams } from "./app/dailyBoot.ts";
+import { colophonCredits, colophonShortCredits, useExports } from "./app/useExports.ts";
+import {
+  dailyEditionLine,
+  useDailyEdition,
+  type DailyPiece,
+} from "./app/dailyEdition.ts";
+import type { ColophonSpec } from "./engine/colophon.ts";
 import { usePalettes } from "./app/usePalettes.ts";
 import { useEasterEggs } from "./app/useEasterEggs.ts";
 import { useShare } from "./app/useShare.ts";
@@ -34,7 +41,7 @@ import {
   firstRunPlace,
   urlLocksInfluence,
 } from "./app/autopilot.ts";
-import type { CuratedPlace } from "./data/places.ts";
+import { dailyFraming, type CuratedPlace } from "./data/places.ts";
 import {
   claimInitialGeneration,
   mapSelectionAcknowledgesFlyTo,
@@ -59,13 +66,25 @@ import {
 function readBootState() {
   const search = window.location.search;
   const url = readInitialUrlState();
-  const place = firstRunPlace(search);
-  const preset = place ? (presets.find((p) => p.id === place.presetId) ?? null) : null;
-  const initialParams = preset
-    ? applyPreset(preset, getStyle(preset.styleId).defaultParams)
-    : url.params;
-  const selection = resolveBootSelection(url, place, initialParams.aspectRatio);
-  return { url, place, preset, selection, urlLocksInfluence: urlLocksInfluence(search) };
+  const today = new Date();
+  const place = firstRunPlace(search, today);
+  const daily = place ? dailyBootParams(place) : null;
+  const preset = daily?.preset ?? null;
+  const initialParams = daily?.params ?? url.params;
+  const selection = resolveBootSelection(
+    url,
+    place ? dailyFraming(place) : null,
+    initialParams.aspectRatio,
+  );
+  return {
+    url,
+    place,
+    preset,
+    today,
+    initialParams,
+    selection,
+    urlLocksInfluence: urlLocksInfluence(search),
+  };
 }
 
 export default function App() {
@@ -76,15 +95,12 @@ export default function App() {
   const [styleId, setStyleId] = useState(
     boot.preset ? boot.preset.styleId : boot.url.styleId,
   );
-  const [params, setParamsState] = useState<StyleParams>(() => {
-    const initial = boot.preset
-      ? applyPreset(boot.preset, getStyle(boot.preset.styleId).defaultParams)
-      : boot.url.params;
-    return normalizeStyleParams(
-      boot.place ? { ...initial, label: boot.place.name } : initial,
-      initial,
-    );
-  });
+  const [params, setParamsState] = useState<StyleParams>(() =>
+    normalizeStyleParams(
+      boot.place ? { ...boot.initialParams, label: boot.place.name } : boot.initialParams,
+      boot.initialParams,
+    ),
+  );
   const setParams = useCallback((next: SetStateAction<StyleParams>) => {
     setParamsState((previous) => {
       const candidate = typeof next === "function" ? next(previous) : next;
@@ -140,15 +156,46 @@ export default function App() {
   const osm = useOsmFeatures({ bounds });
   const { generate: generateTerrain, invalidate: invalidateTerrain, retry: retryTerrain } = terrain;
   const { cancel: cancelOsm, fetchFeatures } = osm;
+  const loadedFeatures = osm.status.phase === "done" ? osm.features : undefined;
+
+  // Daily Strata edition: the boot piece while it is untouched. Once the
+  // visitor changes the place, the framing or the style it is their piece.
+  // Shared links and restored compositions never start one.
+  const [dailyPiece] = useState<DailyPiece | null>(() =>
+    boot.place && dailyEditionLine(boot.today)
+      ? { placeId: boot.place.id, bounds: boot.selection.bounds, styleId, params }
+      : null,
+  );
+  const dailyPieceAfterBump = useMemo(() => {
+    if (!dailyPiece) return null;
+    const bump = computeInfluenceBump(dailyPiece.params, getStyle(dailyPiece.styleId).controls);
+    return bump ? { ...dailyPiece, params: { ...dailyPiece.params, ...bump } } : null;
+  }, [dailyPiece]);
+  const current: DailyPiece = { placeId: activePlaceId, bounds, styleId, params };
+  // The app's own influence bump (features arriving) does not make it
+  // theirs; after it, only the bumped state is the edition. Once it is theirs
+  // it stays theirs for the session (latched).
+  const { live: isDailyEdition, end: endDailyEdition } = useDailyEdition(dailyPiece, dailyPieceAfterBump, current);
+  const editionLine = isDailyEdition ? dailyEditionLine(boot.today) : null;
+  const colophon = useMemo<ColophonSpec>(
+    () => ({
+      credits: colophonCredits(loadedFeatures),
+      shortCredits: colophonShortCredits(loadedFeatures),
+      edition: editionLine,
+    }),
+    [loadedFeatures, editionLine],
+  );
+
   const { previewInput, renderArtwork, notifyCanvasResized } = useArtworkRenderer({
     canvasRef,
     grid: terrain.grid,
-    features: osm.status.phase === "done" ? osm.features : undefined,
+    features: loadedFeatures,
     params,
     styleId,
     allPalettes,
     suspended: isAnimating || terrain.boundsDirty,
     isAnimating,
+    colophon,
   });
   useAnimationLoop({ canvasRef, isAnimating, input: previewInput, params, styleId, allPalettes });
 
@@ -164,8 +211,8 @@ export default function App() {
     mapZoom,
     allPalettes,
     selectedCustomPalette: customPalettes[params.palette] ?? null,
-    backgroundColor,
     capabilities,
+    colophon,
   });
   const { dismissErrors: dismissExportErrors } = exports;
   const { copiedUrl, copyUrl, copyError, dismissCopyError } = useUrlState({
@@ -201,11 +248,13 @@ export default function App() {
   const handleAutoLabel = useCallback((name: string) => {
     setParams((prev) => (prev.label === name ? prev : { ...prev, label: name }));
   }, [setParams]);
-  const { applyCuratedName } = useAutoLabel({
+  const { applyCuratedName, releaseCuratedName } = useAutoLabel({
     grid: terrain.grid,
     label: params.label,
     initialCuratedName: boot.place?.name ?? null,
-    initialCuratedCenter: boot.place?.center ?? null,
+    // The daily piece may open at its own export-safe centre; that is where
+    // the curated name belongs.
+    initialCuratedCenter: boot.place ? boot.selection.center : null,
     onAutoLabel: handleAutoLabel,
   });
 
@@ -298,6 +347,10 @@ export default function App() {
         setMapFlyTo(null);
       }
       setMapZoom(selection.zoom);
+      // A search or a pan is the visitor's own place, even near a curated
+      // centre. A search counts even when it lands on exactly this frame; an
+      // unchanged manual report is only a camera echo.
+      if (cause === "search") releaseCuratedName();
       // MapLibre fits to the already-active boot bounds on load. Its first
       // floating-point echo must synchronize the camera without invalidating
       // or generating the same selection a second time.
@@ -306,6 +359,7 @@ export default function App() {
         setActivePlaceId(null);
         dismissOrientation();
       }
+      if (cause === "manual") releaseCuratedName();
 
       boundsRef.current = selection.bounds;
       setBounds(selection.bounds);
@@ -326,6 +380,7 @@ export default function App() {
       cancelOsm,
       dismissExportErrors,
       dismissOrientation,
+      releaseCuratedName,
     ],
   );
 
@@ -394,8 +449,10 @@ export default function App() {
       // A preset is a fresh composition baseline: re-arm the influence bump
       // (unless the share URL pinned influence values for this session).
       influenceBumpedRef.current = boot.urlLocksInfluence;
+      // The visitor applied it, even if it lands on the daily piece's values.
+      endDailyEdition();
     },
-    [boot.urlLocksInfluence, setParams],
+    [boot.urlLocksInfluence, endDailyEdition, setParams],
   );
 
   /** Curated place chosen (chip strip or Surprise Me): apply its preset and
@@ -519,6 +576,11 @@ export default function App() {
         setBounds(next.bounds);
         setMapZoom(next.mapZoom);
         setActivePlaceId(null);
+        // An imported composition names itself; an untitled one centred on a
+        // curated place must not inherit that place's name.
+        releaseCuratedName();
+        // A restored composition is never the edition, even one that matches it.
+        endDailyEdition();
         setIsAnimating(false);
         influenceBumpedRef.current = true;
         invalidateTerrain();
@@ -556,8 +618,10 @@ export default function App() {
     [
       cancelOsm,
       dismissExportErrors,
+      endDailyEdition,
       installPalette,
       invalidateTerrain,
+      releaseCuratedName,
       setParams,
     ],
   );
@@ -675,6 +739,7 @@ export default function App() {
                   params.label ||
                   `${centerLat.toFixed(4)}, ${centerLng.toFixed(4)}`,
                 style: getStyle(styleId).name,
+                edition: editionLine,
                 onChoosePlace: handleOrientationChoosePlace,
                 onCustomizeArtwork: handleOrientationCustomizeArtwork,
                 onDismiss: dismissOrientation,

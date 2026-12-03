@@ -357,8 +357,13 @@ input[type="text"]:focus-visible {
 }
 
 @media (pointer: coarse) {
+  /* A 44px touch target; the track and ticks are centred background layers,
+     so the fader looks the same. The negative margins keep it close to the
+     old 28px of layout space; the top one stops at the label row, where a
+     help button keeps its own hit area. */
   input[type="range"] {
-    height: 28px;
+    height: 44px;
+    margin-block: -6px -8px;
   }
   input[type="range"]::-webkit-slider-thumb {
     width: 14px;

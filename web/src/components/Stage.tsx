@@ -18,6 +18,7 @@ import type {
 import { NoMapFallback } from "./NoMapFallback.tsx";
 import { MapErrorBoundary } from "./ErrorBoundaries.tsx";
 import { OrientationCard } from "./OrientationCard.tsx";
+import { useIsDesktop } from "./useIsDesktop.ts";
 
 type Props = {
   canvasRef: RefObject<HTMLCanvasElement | null>;
@@ -52,6 +53,7 @@ type Props = {
   orientation: {
     place: string;
     style: string;
+    edition?: string | null;
     onChoosePlace: (opener: HTMLElement) => void;
     onCustomizeArtwork: (opener: HTMLElement) => void;
     onDismiss: () => void;
@@ -158,6 +160,20 @@ export function Stage({
   const caption = formatCaption(bounds, terrainInfo, seed, label);
   const [mapAttempt, setMapAttempt] = useState(0);
   const mapDialogRef = useRef<HTMLDivElement>(null);
+  // The arrival card sits where it is seen: first at lg (fixed top left),
+  // after the caption below lg (the bottom band, beside the locator).
+  const isDesktop = useIsDesktop();
+  const card = orientation ? <OrientationCard {...orientation} /> : null;
+  // Below lg the stage keeps a 144px band at the bottom for the locator. While
+  // the card is in the flow it fills that band (top level with the locator's
+  // top), so the band's padding shrinks to the gap after the card: room to
+  // scroll the STRATA mark clear on a phone, almost none at md, where the
+  // compact card fits beside the locator with no scroll.
+  const bandClass = card && !isDesktop ? "pb-10 md:pb-2" : "pb-[144px]";
+  const firstScreenClass =
+    card && !isDesktop
+      ? "max-md:min-h-[calc(100%-104px)] md:max-lg:min-h-[calc(100%-136px)]"
+      : "max-lg:min-h-full";
 
   useEffect(() => {
     if (!mapExpanded) return;
@@ -230,7 +246,7 @@ export function Stage({
   return (
     <main
       inert={backgroundInert ? true : undefined}
-      className="relative flex min-w-0 flex-1 flex-col"
+      className="relative flex min-w-0 flex-1 flex-col max-lg:min-h-0"
       style={{ backgroundColor: `color-mix(in srgb, ${wallColor} 6%, var(--color-ground))` }}
     >
       {/* Viewfinder — floating PiP at every size: ~120px locator bottom-left on
@@ -298,9 +314,9 @@ export function Stage({
           at the top-left, so the artboard claims the majority of the width. */}
       <div
         inert={mapExpanded ? true : undefined}
-        className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[144px] pt-12 lg:h-auto lg:min-h-0 lg:flex-1 lg:pb-8 lg:pl-[200px] lg:pr-8 lg:pt-14 2xl:pl-10"
+        className={`relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 ${bandClass} pt-12 max-lg:justify-start max-lg:overflow-y-auto max-lg:[container-type:inline-size] lg:h-auto lg:min-h-0 lg:flex-1 lg:pb-8 lg:pl-[200px] lg:pr-8 lg:pt-14 2xl:pl-10`}
       >
-        {orientation && <OrientationCard {...orientation} />}
+        {isDesktop && card}
         {/* Status pill rail — top-center of the artwork area, so it never
             covers the stacked viewfinder or the caption plate. */}
         <div className="pointer-events-none absolute inset-x-0 top-4 z-30 flex flex-col items-center gap-2 px-4 lg:top-6">
@@ -361,14 +377,13 @@ export function Stage({
             <p className="text-sm text-ink-muted">Real places, rendered like sound.</p>
           </div>
         )}
-        {/* The permanent watermark stays as a quiet corner mark
-            even after the artwork arrives, so the surface always identifies
-            itself without sacrificing readable contrast. */}
-        {artworkVisible && (
-          <div className="pointer-events-none absolute bottom-3 right-3 z-10 select-none">
-            <p className="display text-[10px] tracking-[0.14em] text-ink-faint">STRATA</p>
-          </div>
-        )}
+        {/* Below lg the artwork, caption and hint fill at least the first
+            screen above the locator's band; the arrival card follows in that
+            band. The artwork has a floor (see Artboard), so on a short or
+            landscape phone this block grows and the stage scrolls rather than
+            squeezing the art. The stage is the size-query container the floor
+            measures. At lg the wrapper dissolves. */}
+        <div className={`flex w-full shrink-0 flex-col items-center justify-center ${firstScreenClass} lg:contents`}>
         <Artboard
           ref={canvasRef}
           aspectRatio={aspectRatio}
@@ -396,7 +411,19 @@ export function Stage({
         <p className="mt-2 text-center font-mono text-[11px] leading-snug text-ink-muted">
           Map pan and zoom apply automatically · outlined frame = exported area
         </p>
+        </div>
+        {!isDesktop && card}
       </div>
+      {/* The permanent watermark stays as a quiet corner mark even after the
+          artwork arrives, so the surface always identifies itself. It belongs
+          to the stage, not its scrolling content, so it stays in its corner. */}
+      {/* On a phone it sits on the content gutter, so the arrival card beside
+          the locator covers it cleanly until the card scrolls away. */}
+      {artworkVisible && (
+        <div className="pointer-events-none absolute bottom-3 right-4 z-10 select-none md:right-3">
+          <p className="display text-[10px] tracking-[0.14em] text-ink-faint">STRATA</p>
+        </div>
+      )}
     </main>
   );
 }

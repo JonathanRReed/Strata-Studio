@@ -69,6 +69,8 @@ class StubCtx {
   translate(x: number, y: number) { this.record("translate", x, y); }
   rotate(r: number) { this.record("rotate", r); }
   fillRect(...args: unknown[]) { this.record("fillRect", ...args); }
+  rect(...args: unknown[]) { this.record("rect", ...args); }
+  clip() { this.record("clip"); }
   clearRect(...args: unknown[]) { this.record("clearRect", ...args); }
   beginPath() { this.record("beginPath"); }
   closePath() { this.record("closePath"); }
@@ -259,24 +261,34 @@ describe("animation frame renderer", () => {
 
   const paletteMap = { monochrome: PALETTE };
 
+  // The overlay attribution became the colophon band, which the scene
+  // renderer sets from the input's meta, so every frame carries it.
   it("keeps required map attribution on every animation frame", () => {
     const { style } = countingStyle();
+    const zero = new Float32Array(1);
+    // Short enough to stay on one line in this 100-unit test frame.
+    const credits = "© OSM";
     const render = createFrameRenderer({
       style,
-      input: { ...input, attribution: "© OpenMapTiles · OpenStreetMap" },
+      input: {
+        ...input,
+        masks: {
+          width: 1, height: 1, building: zero, road: zero, water: zero, ocean: zero, lake: zero, river: zero,
+          meta: { bounds: input.bounds, elevation: { min: 0, max: 1 }, colophon: { credits: [credits] } },
+        },
+      },
       params: PARAMS,
       paletteMap,
       totalFrames: 2,
       transparent: true,
     });
     const ctx = new StubCtx(100, 100);
+    // Native tracking, so each credit line is one fillText call.
+    Object.assign(ctx, { letterSpacing: "0px" });
     render(ctx.asCtx(), 0);
     render(ctx.asCtx(), 1);
-    expect(
-      ctx
-        .callsOf("fillText")
-        .filter((call) => call.args[0] === "© OpenMapTiles · OpenStreetMap"),
-    ).toHaveLength(2);
+    expect(ctx.callsOf("fillText").filter((call) => call.args[0] === credits)).toHaveLength(2);
+    expect(ctx.callsOf("strokeText")).toHaveLength(0);
   });
 
   it("generates the static scene exactly once for draw/parallax exports", () => {

@@ -3,6 +3,7 @@ import { create, act, type ReactTestRenderer } from "react-test-renderer";
 import type { ElevationGrid, GeoBounds } from "../engine/types.ts";
 import { coordinateLabel } from "./autoLabel.ts";
 import { useAutoLabel } from "./useAutoLabel.ts";
+import { deriveSelectionBounds } from "./stateSafety.ts";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean })
   .IS_REACT_ACT_ENVIRONMENT = true;
@@ -241,6 +242,148 @@ describe("useAutoLabel races and provenance", () => {
       );
     });
     expect(requests).toHaveLength(1);
+    act(() => renderer.unmount());
+  });
+});
+
+describe("curated boot names", () => {
+  function CuratedProbe({ terrain, geocoder, onLabel }: { terrain: ElevationGrid; geocoder: Geocoder; onLabel: (name: string) => void }) {
+    useAutoLabel({
+      grid: terrain,
+      label: "Big Sur",
+      initialCuratedName: "Big Sur",
+      initialCuratedCenter: [-121.83, 36.265],
+      onAutoLabel: onLabel,
+      reverseGeocode: geocoder,
+    });
+    return null;
+  }
+
+  test("a curated centre on a rounding edge keeps its name (no reverse geocode)", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Monterey County";
+    };
+    const labels: string[] = [];
+    // The settled grid centre lands a hair below 36.265, which rounds to the
+    // neighbouring 0.01° cell.
+    const settled = grid({ west: -121.8543, east: -121.8057, north: 36.2846, south: 36.24538 });
+    await act(async () => {
+      create(<CuratedProbe terrain={settled} geocoder={geocoder} onLabel={(name) => labels.push(name)} />);
+    });
+    expect(geocodes).toBe(0);
+    expect(labels.filter((name) => name !== "Big Sur")).toEqual([]);
+  });
+
+  test("a search result 500 m from the curated centre is somewhere else", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Monterey County";
+    };
+    // 0.0045° of latitude is 500 m north of Big Sur's daily centre.
+    const nearby = grid(deriveSelectionBounds([-121.83, 36.2695], 11.25, "square"));
+    await act(async () => {
+      create(<CuratedProbe terrain={nearby} geocoder={geocoder} onLabel={() => {}} />);
+      await Promise.resolve();
+    });
+    expect(geocodes).toBe(1);
+  });
+
+  test("every aspect ratio around the curated centre keeps the name", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Monterey County";
+    };
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<CuratedProbe terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, "square"))} geocoder={geocoder} onLabel={() => {}} />);
+    });
+    for (const aspect of ["16:9", "9:16", "12:18", "square"] as const) {
+      await act(async () => {
+        renderer.update(<CuratedProbe terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, aspect))} geocoder={geocoder} onLabel={() => {}} />);
+        await Promise.resolve();
+      });
+    }
+    expect(geocodes).toBe(0);
+    act(() => renderer.unmount());
+  });
+
+  test("a search or a pan releases the curated name, even back at its centre", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Monterey County";
+    };
+    let release!: () => void;
+    const expose = (value: () => void) => {
+      release = value;
+    };
+    function Releasable({ terrain }: { terrain: ElevationGrid }) {
+      expose(useAutoLabel({
+        grid: terrain,
+        label: "Big Sur",
+        initialCuratedName: "Big Sur",
+        initialCuratedCenter: [-121.83, 36.265],
+        onAutoLabel: () => {},
+        reverseGeocode: geocoder,
+      }).releaseCuratedName);
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Releasable terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, "square"))} />);
+    });
+    expect(geocodes).toBe(0);
+    release();
+    await act(async () => {
+      renderer.update(<Releasable terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, "16:9"))} />);
+      await Promise.resolve();
+    });
+    expect(geocodes).toBe(1);
+    act(() => renderer.unmount());
+  });
+});
+
+describe("curated names across reframes", () => {
+  test("an aspect change around the same centre keeps the curated name", async () => {
+    let geocodes = 0;
+    const geocoder: Geocoder = async () => {
+      geocodes++;
+      return "Mariposa County";
+    };
+    const labels: string[] = [];
+    const square = grid({ west: -119.57, east: -119.52, north: 37.758, south: 37.718 });
+    const tall = grid({ west: -119.556, east: -119.534, north: 37.758, south: 37.718 });
+    const elsewhere = grid({ west: -119.47, east: -119.42, north: 37.758, south: 37.718 });
+    function Curated({ terrain }: { terrain: ElevationGrid }) {
+      useAutoLabel({
+        grid: terrain,
+        label: "Yosemite Valley",
+        initialCuratedName: "Yosemite Valley",
+        initialCuratedCenter: [-119.545, 37.738],
+        onAutoLabel: (name) => labels.push(name),
+        reverseGeocode: geocoder,
+      });
+      return null;
+    }
+    let renderer!: ReactTestRenderer;
+    await act(async () => {
+      renderer = create(<Curated terrain={square} />);
+    });
+    await act(async () => {
+      renderer.update(<Curated terrain={tall} />);
+    });
+    expect(geocodes).toBe(0);
+    expect(labels.filter((name) => name !== "Yosemite Valley")).toEqual([]);
+    // Moving the frame away is a new place: the name is geocoded again.
+    await act(async () => {
+      renderer.update(<Curated terrain={elsewhere} />);
+      await Promise.resolve();
+    });
+    expect(geocodes).toBe(1);
     act(() => renderer.unmount());
   });
 });

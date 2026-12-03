@@ -127,6 +127,11 @@ class StubCtx {
   fillRect(x: number, y: number, w: number, h: number) {
     this.fillRects.push({ x, y, w, h, alpha: this.globalAlpha });
   }
+  /** Halos: the lockup knocked out of the strokes in paper colour. */
+  strokeTexts: { text: string; x: number; y: number; lineWidth: number; strokeStyle: unknown }[] = [];
+  strokeText(text: string, x: number, y: number) {
+    this.strokeTexts.push({ text, x, y, lineWidth: this.lineWidth, strokeStyle: this.strokeStyle });
+  }
   fillText(text: string, x: number, y: number) {
     const spacing = (this as unknown as { letterSpacing?: string }).letterSpacing ?? null;
     this.fillTexts.push({
@@ -189,7 +194,12 @@ describe("poster title block (canvas)", () => {
     expect(sub.y).toBeCloseTo(C.meta!.baseline, 6);
     expect(sub.font).toBe(`${C.meta!.fontSize}px ${POSTER_META_FAMILY}`);
     expect(sub.letterSpacing).toBe(`${C.meta!.tracking}px`);
-    expect(sub.alpha).toBeCloseTo(0.62, 6);
+    // Stronger than before (0.62): it now sits on its own paper halo.
+    expect(sub.alpha).toBeCloseTo(0.82, 6);
+
+    // Halos: the same two lines stroked first in the paper colour.
+    expect(ctx.strokeTexts.map((call) => call.text)).toEqual([title.text, sub.text]);
+    expect(ctx.strokeTexts.map((call) => call.y)).toEqual([title.y, sub.y]);
   });
 
   it("scales linearly: identical logical geometry at export scale 3", () => {
@@ -342,7 +352,9 @@ describe("poster title block (SVG parity)", () => {
     // The poster block's text nodes are identical — geometry is logical.
     const textNodes = (svg: string) => svg.match(/<text[^>]*>[^<]*<\/text>/g) ?? [];
     expect(textNodes(scaled)).toEqual(textNodes(logical));
-    expect(textNodes(scaled).length).toBe(2);
+    // Title and coordinates, each drawn once as a paper halo and once in ink.
+    expect(textNodes(scaled).length).toBe(4);
+    expect(textNodes(scaled).filter((node) => node.includes('fill="none"')).length).toBe(2);
   });
 
   it("omits the coordinates line without meta and stays plain in plain mode", () => {

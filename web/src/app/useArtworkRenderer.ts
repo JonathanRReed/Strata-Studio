@@ -9,6 +9,7 @@ import type {
 } from "../engine/types.ts";
 import { getPreviewDimensions } from "./aspect.ts";
 import { buildArtworkInput } from "./renderPipeline.ts";
+import type { ColophonSpec } from "../engine/colophon.ts";
 import { useRevealAnimation } from "./useRevealAnimation.ts";
 
 const DEBOUNCE_MS = 150;
@@ -28,6 +29,7 @@ export function useArtworkRenderer({
   allPalettes,
   suspended,
   isAnimating,
+  colophon,
 }: {
   canvasRef: RefObject<HTMLCanvasElement | null>;
   grid: ElevationGrid | null;
@@ -39,6 +41,8 @@ export function useArtworkRenderer({
   suspended: boolean;
   /** The looping animation owns the canvas; the reveal must never fight it. */
   isAnimating: boolean;
+  /** Credits band the preview shares with every export. */
+  colophon?: ColophonSpec;
 }) {
   const renderTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { width, height } = getPreviewDimensions(params.aspectRatio);
@@ -53,6 +57,7 @@ export function useArtworkRenderer({
     seed: string;
     width: number;
     height: number;
+    colophon: ColophonSpec | undefined;
     input: ArtworkInput;
   } | null>(null);
 
@@ -65,14 +70,15 @@ export function useArtworkRenderer({
       immediate.features === features &&
       immediate.seed === params.seed &&
       immediate.width === width &&
-      immediate.height === height
+      immediate.height === height &&
+      immediate.colophon === colophon
     ) {
       return immediate.input;
     }
-    return buildArtworkInput({ grid, features, params, width, height });
+    return buildArtworkInput({ grid, features, params, width, height, colophon });
     // params is only read for seed (masks depend on features + cropped bounds).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [grid, features, params.seed, width, height]);
+  }, [grid, features, params.seed, width, height, colophon]);
 
   // Latest render state for the canvas-resize repaint, which must not retrigger
   // effects or change identity when params tweak.
@@ -114,6 +120,7 @@ export function useArtworkRenderer({
         width,
         height,
         skipMasks: opts?.skipMasks,
+        colophon,
       });
       if (!opts?.skipMasks) {
         immediateInputRef.current = {
@@ -122,6 +129,7 @@ export function useArtworkRenderer({
           seed: params.seed,
           width,
           height,
+          colophon,
           input,
         };
       }
@@ -134,7 +142,7 @@ export function useArtworkRenderer({
       cancelReveal();
       renderStyleCanvas(styleId, ctx, input, params, allPalettes);
     },
-    [canvasRef, features, params, styleId, allPalettes, width, height, playReveal, cancelReveal],
+    [canvasRef, features, params, styleId, allPalettes, width, height, colophon, playReveal, cancelReveal],
   );
 
   // Debounced live preview when params/style/features change.

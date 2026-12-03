@@ -24,6 +24,20 @@ function normalizeResolvedLabel(name: string): string {
  * Every transition aborts prior work; late completions must still match the
  * active center key, and user-authored labels are never overwritten.
  */
+/**
+ * A settle owns the curated name only at the curated centre itself (about
+ * 5 m, room for the map's floating-point echo). An aspect change reframes
+ * around that exact centre; a search result 500 m away is somewhere else.
+ */
+const CURATED_CENTER_TOLERANCE = 0.00005;
+
+/** Latitude at the Mercator middle of a frame, which is where its centre was set. */
+function mercatorMidLatitude(north: number, south: number): number {
+  const y = (lat: number) => Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360));
+  const mid = (y(north) + y(south)) / 2;
+  return ((2 * Math.atan(Math.exp(mid)) - Math.PI / 2) * 180) / Math.PI;
+}
+
 export function useAutoLabel({
   grid,
   label,
@@ -46,12 +60,9 @@ export function useAutoLabel({
   // App seeds a fresh curated boot with this same label, so provenance starts
   // as auto-authored rather than accidentally treating it as user text.
   const lastAutoRef = useRef<string | null>(initialName);
-  const pendingCuratedRef = useRef<{ name: string; key: string } | null>(
+  const pendingCuratedRef = useRef<{ name: string; center: [number, number] } | null>(
     initialName && initialCuratedCenter
-      ? {
-          name: initialName,
-          key: centerCacheKey(initialCuratedCenter[1], initialCuratedCenter[0]),
-        }
+      ? { name: initialName, center: initialCuratedCenter }
       : null,
   );
   // `null` is a negative geocode result. Map.has distinguishes it from a miss.
@@ -91,13 +102,19 @@ export function useAutoLabel({
     (rawName: string, center: [number, number]) => {
       abortActive();
       const name = normalizeResolvedLabel(rawName);
-      pendingCuratedRef.current = name
-        ? { name, key: centerCacheKey(center[1], center[0]) }
-        : null;
+      pendingCuratedRef.current = name ? { name, center } : null;
       if (name) apply(name);
     },
     [abortActive, apply],
   );
+
+  /**
+   * An explicit search or a manual pan makes the frame the visitor's own
+   * place, even when it lands near the curated centre.
+   */
+  const releaseCuratedName = useCallback(() => {
+    pendingCuratedRef.current = null;
+  }, []);
 
   useEffect(() => {
     // A user claiming the label makes any outstanding result irrelevant now,
@@ -113,11 +130,21 @@ export function useAutoLabel({
     const { lat, lng } = boundsCenter(grid.bounds);
     const key = centerCacheKey(lat, lng);
     const pendingCurated = pendingCuratedRef.current;
-    pendingCuratedRef.current = null;
-    if (pendingCurated?.key === key) {
+    // Compared by position, not by the rounded cache key: a curated centre
+    // on a rounding edge (36.265, 12.335) must still match its own settle.
+    // The name holds for every settle at that centre (an aspect change
+    // reframes around it) until a settle lands elsewhere or the visitor
+    // searches or pans (releaseCuratedName).
+    if (
+      pendingCurated &&
+      Math.abs(pendingCurated.center[1] - mercatorMidLatitude(grid.bounds.north, grid.bounds.south)) <
+        CURATED_CENTER_TOLERANCE &&
+      Math.abs(pendingCurated.center[0] - lng) < CURATED_CENTER_TOLERANCE
+    ) {
       apply(pendingCurated.name);
       return;
     }
+    pendingCuratedRef.current = null;
     if (!shouldAutoFill(labelRef.current, lastAutoRef.current)) return;
 
     activeCenterKeyRef.current = key;
@@ -157,5 +184,5 @@ export function useAutoLabel({
 
   useEffect(() => abortActive, [abortActive]);
 
-  return { applyCuratedName };
+  return { applyCuratedName, releaseCuratedName };
 }

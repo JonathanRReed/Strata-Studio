@@ -360,30 +360,41 @@ test("@smoke first-session guide never covers the artwork across supported layou
   const guide = page.getByRole("complementary", { name: "Your Daily Strata is ready" });
   const artwork = page.getByRole("img", { name: /artwork of/i });
 
+  // Short and landscape phones keep the artwork at its floor and scroll the
+  // stage; nothing squeezes the art to fit the card. Measured straight after
+  // each resize on purpose: the canvas is sized by CSS, so no frame may show
+  // a stale canvas over the card.
   for (const viewport of [
     { width: 320, height: 568 },
+    { width: 320, height: 480 },
+    { width: 360, height: 640 },
     { width: 390, height: 844 },
     { width: 768, height: 1024 },
     { width: 844, height: 390 },
+    { width: 667, height: 375 },
     { width: 1440, height: 1000 },
   ]) {
     await page.setViewportSize(viewport);
     await expect(guide).toBeVisible();
     await expect(artwork).toBeVisible();
-    const overlap = await page.evaluate(() => {
+    const layout = await page.evaluate(() => {
       const guideRect = document
         .querySelector<HTMLElement>('[aria-labelledby="orientation-title"]')!
         .getBoundingClientRect();
       const artRect = document
         .querySelector<HTMLElement>('canvas[role="img"]')!
         .getBoundingClientRect();
-      return (
-        Math.max(0, Math.min(guideRect.right, artRect.right) - Math.max(guideRect.left, artRect.left)) *
-        Math.max(0, Math.min(guideRect.bottom, artRect.bottom) - Math.max(guideRect.top, artRect.top))
-      );
+      return {
+        overlap:
+          Math.max(0, Math.min(guideRect.right, artRect.right) - Math.max(guideRect.left, artRect.left)) *
+          Math.max(0, Math.min(guideRect.bottom, artRect.bottom) - Math.max(guideRect.top, artRect.top)),
+        artShortSide: Math.min(artRect.width, artRect.height),
+        scrollWidth: document.documentElement.scrollWidth,
+      };
     });
-    expect(overlap).toBeLessThan(1);
-    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    expect(layout.overlap, `guide over artwork at ${viewport.width}x${viewport.height}`).toBeLessThan(1);
+    expect(layout.artShortSide, `artwork size at ${viewport.width}x${viewport.height}`).toBeGreaterThanOrEqual(260);
+    expect(layout.scrollWidth, `horizontal overflow at ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(
       viewport.width,
     );
   }
@@ -685,6 +696,27 @@ test("@smoke every aspect keeps URL, caption, OSM, variations, PNG, SVG, and res
     expect(frame).not.toBeNull();
     expect(frame!.width / frame!.height).toBeCloseTo(width / height, 2);
   }
+});
+
+test("@smoke an untitled import centred on today's place does not inherit its curated name", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "chromium", "File import journey is covered in Chromium.");
+  await startWithoutOrientation(page);
+  // The pinned day's Daily Strata piece carries its curated name.
+  await expect.poll(() => sharedDocument(page.url())?.params.label).toBe("Golden Gate");
+  const document = sharedDocument(page.url())!;
+
+  await page.getByRole("button", { name: "Export…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await dialog.locator('input[type="file"]').setInputFiles({
+    name: "untitled.composition.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...document, params: { ...document.params, label: "" } })),
+  });
+  await expect(dialog.getByRole("status")).toContainText("Imported untitled.composition.json");
+  // Same centre, but the frame is the import's own: it is named from the map.
+  await expect.poll(() => sharedDocument(page.url())?.params.label, { timeout: 15_000 }).toBe("Fixture City");
 });
 
 test("@smoke custom palettes restore from an empty store and malformed imports are atomic", async ({

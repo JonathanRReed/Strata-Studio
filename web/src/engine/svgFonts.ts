@@ -75,7 +75,7 @@ export async function embedPosterFonts(
 ): Promise<string> {
   throwIfExportAborted(signal);
   if (
-    !svg.includes('font-family=\'"Archivo Variable"') ||
+    !/font-family='"(?:Archivo Variable|IBM Plex Mono)"/.test(svg) ||
     svg.includes('id="strata-font-licenses"')
   )
     return svg;
