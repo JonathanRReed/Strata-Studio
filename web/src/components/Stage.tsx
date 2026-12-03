@@ -164,6 +164,16 @@ export function Stage({
   // after the caption below lg (the bottom band, beside the locator).
   const isDesktop = useIsDesktop();
   const card = orientation ? <OrientationCard {...orientation} /> : null;
+  // Below lg the stage keeps a 144px band at the bottom for the locator. While
+  // the card is in the flow it fills that band (top level with the locator's
+  // top), so the band's padding shrinks to the gap after the card: room to
+  // scroll the STRATA mark clear on a phone, almost none at md, where the
+  // compact card fits beside the locator with no scroll.
+  const bandClass = card && !isDesktop ? "pb-10 md:pb-2" : "pb-[144px]";
+  const firstScreenClass =
+    card && !isDesktop
+      ? "max-md:min-h-[calc(100%-104px)] md:max-lg:min-h-[calc(100%-136px)]"
+      : "max-lg:min-h-full";
 
   useEffect(() => {
     if (!mapExpanded) return;
@@ -304,7 +314,7 @@ export function Stage({
           at the top-left, so the artboard claims the majority of the width. */}
       <div
         inert={mapExpanded ? true : undefined}
-        className="relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 pb-[144px] pt-12 max-lg:justify-start max-lg:overflow-y-auto lg:h-auto lg:min-h-0 lg:flex-1 lg:pb-8 lg:pl-[200px] lg:pr-8 lg:pt-14 2xl:pl-10"
+        className={`relative flex min-h-0 flex-1 flex-col items-center justify-center px-4 ${bandClass} pt-12 max-lg:justify-start max-lg:overflow-y-auto max-lg:[container-type:inline-size] lg:h-auto lg:min-h-0 lg:flex-1 lg:pb-8 lg:pl-[200px] lg:pr-8 lg:pt-14 2xl:pl-10`}
       >
         {isDesktop && card}
         {/* Status pill rail — top-center of the artwork area, so it never
@@ -367,10 +377,13 @@ export function Stage({
             <p className="text-sm text-ink-muted">Real places, rendered like sound.</p>
           </div>
         )}
-        {/* Below lg the artwork, caption and hint fill the first screen above
-            the locator's band (the art stays full width); the arrival card
-            follows in that band. At lg the wrapper dissolves. */}
-        <div className="flex w-full shrink-0 flex-col items-center justify-center max-lg:h-full lg:contents">
+        {/* Below lg the artwork, caption and hint fill at least the first
+            screen above the locator's band; the arrival card follows in that
+            band. The artwork has a floor (see Artboard), so on a short or
+            landscape phone this block grows and the stage scrolls rather than
+            squeezing the art. The stage is the size-query container the floor
+            measures. At lg the wrapper dissolves. */}
+        <div className={`flex w-full shrink-0 flex-col items-center justify-center ${firstScreenClass} lg:contents`}>
         <Artboard
           ref={canvasRef}
           aspectRatio={aspectRatio}

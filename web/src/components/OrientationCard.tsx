@@ -29,17 +29,19 @@ export function OrientationCard({
 
   // Placement follows the stage's bottom band, the strip the map locator
   // owns below lg (Stage renders the card after the caption there, so focus
-  // order matches what is seen):
-  // - phone: in the stage's scrolling flow, beside the locator, so the top
-  //   of the card shows on the first screen and the rest scrolls up into it;
-  // - md to lg: one compact row pinned in the band beside the locator, fully
-  //   in view on arrival, clear of the artwork, the caption, the locator and
-  //   the STRATA corner mark;
+  // order matches what is seen). Below lg the card is always in the stage's
+  // scrolling flow, never pinned, so when the artwork keeps its minimum size
+  // on a short or landscape screen the card moves down with it instead of
+  // landing on it. The stage trims its band padding while the card fills it.
+  // - phone: beside the locator, so the top of the card shows on the first
+  //   screen and the rest scrolls up into it;
+  // - md to lg: one compact row in the band beside the locator, in view on
+  //   arrival when the screen is tall enough, clear of the STRATA corner mark;
   // - lg: fixed at the top left, over the controls rail.
   return (
     <aside
       aria-labelledby="orientation-title"
-      className="enter-card relative z-20 ml-[124px] mt-3 max-w-[24rem] shrink-0 self-stretch rounded-sm border border-hairline-2 bg-surface p-4 shadow-[0_16px_48px_rgba(0,0,0,0.55)] md:absolute md:bottom-3 md:left-[140px] md:m-0 md:flex md:w-[min(40rem,calc(100%-216px))] md:max-w-none md:items-center md:gap-4 md:p-3 md:pr-12 lg:fixed lg:bottom-auto lg:left-4 lg:top-4 lg:block lg:w-[22rem] lg:p-4 lg:pr-4"
+      className="enter-card relative z-20 ml-[124px] mt-3 max-w-[24rem] shrink-0 self-stretch rounded-sm border border-hairline-2 bg-surface p-4 shadow-[0_16px_48px_rgba(0,0,0,0.55)] md:flex md:w-[min(40rem,calc(100%-184px))] md:max-w-none md:items-center md:gap-4 md:p-3 md:pr-12 lg:fixed lg:left-4 lg:top-4 lg:m-0 lg:block lg:w-[22rem] lg:p-4 lg:pr-4"
     >
       <div className="flex items-start justify-between gap-3 md:min-w-0 md:flex-1 lg:flex-none">
         <div className="min-w-0">

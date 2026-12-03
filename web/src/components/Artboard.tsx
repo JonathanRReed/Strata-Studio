@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useRef } from "react";
+import { forwardRef, useEffect, useRef, type CSSProperties } from "react";
 import type { AspectRatio } from "../engine/types.ts";
 import { ASPECT_RATIOS } from "../app/aspect.ts";
 
@@ -8,6 +8,11 @@ const MAX_BACKING_PX = 4096;
 const RESIZE_DEBOUNCE_MS = 100;
 /** Frame chrome around the canvas: 10px mat padding + 1px border per side. */
 const FRAME_INSET = 2 * (10 + 1);
+/**
+ * Below lg the artwork's short side never drops under this (a 320px phone's
+ * full content width less the frame). The stage scrolls instead.
+ */
+const MIN_ART_PX = 266;
 
 /**
  * Corner registration marks. Each renders two borders so the corner reads as
@@ -32,14 +37,20 @@ type Props = {
 
 /**
  * The museum frame: a mat-and-border around the artwork canvas. The canvas
- * display size fits the surrounding container (via ResizeObserver, no fixed
- * cap), and the backing store renders at display-size × devicePixelRatio.
+ * display size is pure CSS: it fits the container's size-query box in every
+ * frame, so a viewport change can never leave a stale, oversized canvas over
+ * its neighbours. The backing store (ResizeObserver, debounced) renders at
+ * display-size × devicePixelRatio.
  * The render pipeline generates scenes at a logical 512 and scales via the
  * canvas transform, so a large canvas stays crisp and WYSIWYG.
  *
- * During a live resize the existing bitmap is CSS-scaled (style size updates
- * immediately); the backing store is re-cut only after RESIZE_DEBOUNCE_MS so
- * the artwork never flashes blank mid-drag.
+ * During a live resize the existing bitmap is CSS-scaled; the backing store is
+ * re-cut only after RESIZE_DEBOUNCE_MS so the artwork never flashes blank
+ * mid-drag.
+ *
+ * Below lg the container also has a floor (`--art-floor`): enough height for
+ * a canvas whose short side is MIN_ART_PX, or the full content width when
+ * that is narrower. The stage scrolls rather than squeeze the artwork.
  */
 export const Artboard = forwardRef<HTMLCanvasElement, Props>(function Artboard(
   { aspectRatio = "square", visible = true, ariaLabel, onCanvasResized },
@@ -72,12 +83,6 @@ export const Artboard = forwardRef<HTMLCanvasElement, Props>(function Artboard(
       };
     };
 
-    const applyDisplaySize = () => {
-      const { w, h } = displaySize();
-      canvas.style.width = `${w}px`;
-      canvas.style.height = `${h}px`;
-    };
-
     const applyBackingStore = () => {
       const { w, h } = displaySize();
       const dpr = window.devicePixelRatio || 1;
@@ -96,11 +101,9 @@ export const Artboard = forwardRef<HTMLCanvasElement, Props>(function Artboard(
     };
 
     // Initial pass runs synchronously so the first render paints crisp.
-    applyDisplaySize();
     applyBackingStore();
 
     const observer = new ResizeObserver(() => {
-      applyDisplaySize();
       if (debounceTimer) clearTimeout(debounceTimer);
       debounceTimer = setTimeout(applyBackingStore, RESIZE_DEBOUNCE_MS);
     });
@@ -112,10 +115,23 @@ export const Artboard = forwardRef<HTMLCanvasElement, Props>(function Artboard(
     };
   }, [aspectRatio]);
 
+  const ratio = ASPECT_RATIOS[aspectRatio];
+  const floorWidth = MIN_ART_PX * Math.max(1, ratio.w / ratio.h);
+  const containerStyle = {
+    // Width-limited below the floor width (cqw is the stage's content box).
+    "--art-floor": `calc(min(100cqw - ${FRAME_INSET}px, ${floorWidth}px) * ${ratio.h / ratio.w} + ${FRAME_INSET}px)`,
+  } as CSSProperties;
+  const canvasStyle: CSSProperties = {
+    width: `min(100cqw - ${FRAME_INSET}px, (100cqh - ${FRAME_INSET}px) * ${ratio.w / ratio.h})`,
+    height: "auto",
+    aspectRatio: `${ratio.w} / ${ratio.h}`,
+  };
+
   return (
     <div
       ref={containerRef}
-      className="flex min-h-0 w-full flex-1 items-center justify-center"
+      style={containerStyle}
+      className="flex min-h-0 w-full flex-1 items-center justify-center [container-type:size] max-lg:min-h-[var(--art-floor)]"
     >
       {/*
         `group` drives the registration ticks and mat response from a single
@@ -149,7 +165,8 @@ export const Artboard = forwardRef<HTMLCanvasElement, Props>(function Artboard(
           }}
           role="img"
           aria-label={ariaLabel}
-          className="block cursor-crosshair"
+          style={canvasStyle}
+          className="block max-w-none cursor-crosshair"
         />
       </div>
     </div>
