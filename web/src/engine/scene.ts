@@ -665,6 +665,67 @@ function underScrim(
   return water ? { rgb: water.rgb, alpha: water.alpha * (1 - scrimAlphaAt(C, y)) } : null;
 }
 
+/**
+ * The paper-filled occlusion shapes a style draws (waveforms and ridgelines
+ * fill beneath each row so nearer rows hide farther ones). Where one of them
+ * covers a label, the colour beneath the type is paper even if the map says
+ * water there, and a water-coloured halo would show as a grey outline. Where
+ * the rows are interrupted over water, no shape is drawn and the water
+ * underlay still shows.
+ */
+export type OcclusionShape = { minX: number; minY: number; maxX: number; maxY: number; points: { x: number; y: number }[] };
+
+export function occlusionShapes(scene: Scene): OcclusionShape[] {
+  const shapes: OcclusionShape[] = [];
+  for (const stroke of scene.strokes) {
+    if (stroke.role !== "background" || !stroke.fill || stroke.points.length < 3) continue;
+    if ((stroke.opacity ?? 1) < 0.5) continue;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const point of stroke.points) {
+      if (point.x < minX) minX = point.x;
+      if (point.x > maxX) maxX = point.x;
+      if (point.y < minY) minY = point.y;
+      if (point.y > maxY) maxY = point.y;
+    }
+    shapes.push({ minX, minY, maxX, maxY, points: stroke.points });
+  }
+  return shapes;
+}
+
+function insideShape(shape: OcclusionShape, x: number, y: number): boolean {
+  if (x < shape.minX || x > shape.maxX || y < shape.minY || y > shape.maxY) return false;
+  const points = shape.points;
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i];
+    const b = points[j];
+    if (a.y > y !== b.y > y && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** True when occlusion shapes cover most of a glyph box (its centre and four inner points). */
+export function boxIsOccluded(
+  shapes: OcclusionShape[],
+  box: { left: number; top: number; right: number; bottom: number },
+): boolean {
+  if (shapes.length === 0) return false;
+  const w = box.right - box.left;
+  const h = box.bottom - box.top;
+  const samples: [number, number][] = [
+    [box.left + w * 0.5, box.top + h * 0.5],
+    [box.left + w * 0.25, box.top + h * 0.3],
+    [box.left + w * 0.75, box.top + h * 0.3],
+    [box.left + w * 0.25, box.top + h * 0.7],
+    [box.left + w * 0.75, box.top + h * 0.7],
+  ];
+  let covered = 0;
+  for (const [x, y] of samples) {
+    if (shapes.some((shape) => insideShape(shape, x, y))) covered++;
+  }
+  return covered >= 3;
+}
+
 /** One halo per lockup line, with the colour it knocks back to (canvas and SVG share this). */
 function posterHalos(
   C: PosterComposition,
@@ -673,7 +734,12 @@ function posterHalos(
   width: number,
   height: number,
   rotation: number,
+  occlusion: OcclusionShape[] = [],
 ): PosterHalo[] {
+  // Beneath a glyph: paper where the style has painted over the water there,
+  // otherwise the water as the map has it.
+  const waterUnder = (box: { left: number; top: number; right: number; bottom: number }) =>
+    boxIsOccluded(occlusion, box) ? null : haloWaterColor(masks, palette, box, width, height, rotation);
   const halos: PosterHalo[] = C.titleLines.map((line) => ({
     text: line.text,
     baseline: line.baseline,
@@ -684,7 +750,7 @@ function posterHalos(
     family: POSTER_TITLE_FAMILY,
     weight: POSTER_TITLE_FONT_WEIGHT,
     runs: haloRuns(line.text, C.cx, line.baseline, line.fontSize, line.tracking, glyphWidthEm, (box) =>
-      underScrim(haloWaterColor(masks, palette, box, width, height, rotation), C, line.baseline - line.fontSize * 0.35),
+      underScrim(waterUnder(box), C, line.baseline - line.fontSize * 0.35),
     ),
   }));
   if (C.meta) {
@@ -697,7 +763,7 @@ function posterHalos(
       lineWidth: C.meta.fontSize * POSTER_META_HALO_EM,
       family: POSTER_META_FAMILY,
       runs: haloRuns(C.meta.text, C.cx, C.meta.baseline, C.meta.fontSize, C.meta.tracking, () => 0.6, (box) =>
-        underScrim(haloWaterColor(masks, palette, box, width, height, rotation), C, C.meta!.baseline - C.meta!.fontSize * 0.35),
+        underScrim(waterUnder(box), C, C.meta!.baseline - C.meta!.fontSize * 0.35),
       ),
     });
   }
@@ -724,6 +790,7 @@ function drawPosterTitleBlock(
   masks?: FeatureMasks,
   transparent = false,
   rotation = 0,
+  occlusion: OcclusionShape[] = [],
 ): void {
   const meta = masks?.meta;
   const C = composePosterTitle(label, width, height, meta);
@@ -768,7 +835,7 @@ function drawPosterTitleBlock(
     ctx.globalAlpha = POSTER_HALO_OPACITY;
     draw();
   };
-  for (const halo of posterHalos(C, masks, palette, width, height, rotation)) {
+  for (const halo of posterHalos(C, masks, palette, width, height, rotation, occlusion)) {
     ctx.font = halo.font;
     ctx.lineWidth = halo.lineWidth;
     if (halo.runs.length <= 1) {
@@ -989,7 +1056,7 @@ export function renderSceneCanvas(
 
   if (params.label) {
     if (params.labelStyle === "poster") {
-      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks, transparent, params.rotation);
+      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks, transparent, params.rotation, occlusionShapes(scene));
     } else {
       const fitted = fitLabelText(
         params.label,
@@ -1102,6 +1169,7 @@ function posterTitleSvg(
   masks?: FeatureMasks,
   transparent = false,
   rotation = 0,
+  occlusion: OcclusionShape[] = [],
 ): { xml: string; artMask: string | null; scrimMask: string | null; underScrim: string } {
   const meta = masks?.meta;
   const C = composePosterTitle(label, width, height, meta);
@@ -1138,7 +1206,7 @@ function posterTitleSvg(
       ? { stroke: `rgb(${r},${g},${b})`, opacity: haloOpacity }
       : { stroke: `rgb(${Math.round(r * a + bgRgb[0] * (1 - a))},${Math.round(g * a + bgRgb[1] * (1 - a))},${Math.round(b * a + bgRgb[2] * (1 - a))})`, opacity: POSTER_HALO_OPACITY };
   };
-  for (const halo of posterHalos(C, masks, palette, width, height, rotation)) {
+  for (const halo of posterHalos(C, masks, palette, width, height, rotation, occlusion)) {
     const weight = halo.weight ? ` font-weight="${halo.weight}"` : "";
     const open = (paint: string) =>
       `<text x="${n(C.cx + halo.tracking / 2)}" y="${n(halo.baseline)}" text-anchor="middle" font-family='${halo.family}'${weight} font-size="${n(halo.fontSize)}" letter-spacing="${n(halo.tracking)}" fill="none"${paint} stroke-width="${n(halo.lineWidth)}" stroke-linejoin="round">`;
@@ -1324,7 +1392,7 @@ export function sceneToSvg(
     Math.max(1, width - 32),
   );
   const poster = params.label && params.labelStyle === "poster"
-    ? posterTitleSvg(params.label, palette, width, height, masks, transparent, params.rotation)
+    ? posterTitleSvg(params.label, palette, width, height, masks, transparent, params.rotation, occlusionShapes(scene))
     : null;
   if (poster?.artMask) defs.push(poster.artMask);
   if (poster?.scrimMask) defs.push(poster.scrimMask);
