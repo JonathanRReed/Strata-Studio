@@ -665,6 +665,16 @@ function underScrim(
   return water ? { rgb: water.rgb, alpha: water.alpha * (1 - scrimAlphaAt(C, y)) } : null;
 }
 
+/**
+ * Whether the water underlay is what a viewer sees beneath the lockup. Styles
+ * that draw paper-filled occlusion shapes (waveforms, ridgelines) paint over
+ * the underlay, so there the colour beneath a label is paper even where the
+ * map says water, and a water-coloured halo would show as a grey outline.
+ */
+export function waterShowsThrough(scene: Scene): boolean {
+  return !scene.strokes.some((stroke) => stroke.role === "background" && stroke.fill);
+}
+
 /** One halo per lockup line, with the colour it knocks back to (canvas and SVG share this). */
 function posterHalos(
   C: PosterComposition,
@@ -724,6 +734,7 @@ function drawPosterTitleBlock(
   masks?: FeatureMasks,
   transparent = false,
   rotation = 0,
+  waterVisible = true,
 ): void {
   const meta = masks?.meta;
   const C = composePosterTitle(label, width, height, meta);
@@ -768,7 +779,7 @@ function drawPosterTitleBlock(
     ctx.globalAlpha = POSTER_HALO_OPACITY;
     draw();
   };
-  for (const halo of posterHalos(C, masks, palette, width, height, rotation)) {
+  for (const halo of posterHalos(C, waterVisible ? masks : undefined, palette, width, height, rotation)) {
     ctx.font = halo.font;
     ctx.lineWidth = halo.lineWidth;
     if (halo.runs.length <= 1) {
@@ -989,7 +1000,7 @@ export function renderSceneCanvas(
 
   if (params.label) {
     if (params.labelStyle === "poster") {
-      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks, transparent, params.rotation);
+      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks, transparent, params.rotation, waterShowsThrough(scene));
     } else {
       const fitted = fitLabelText(
         params.label,
@@ -1102,6 +1113,7 @@ function posterTitleSvg(
   masks?: FeatureMasks,
   transparent = false,
   rotation = 0,
+  waterVisible = true,
 ): { xml: string; artMask: string | null; scrimMask: string | null; underScrim: string } {
   const meta = masks?.meta;
   const C = composePosterTitle(label, width, height, meta);
@@ -1138,7 +1150,7 @@ function posterTitleSvg(
       ? { stroke: `rgb(${r},${g},${b})`, opacity: haloOpacity }
       : { stroke: `rgb(${Math.round(r * a + bgRgb[0] * (1 - a))},${Math.round(g * a + bgRgb[1] * (1 - a))},${Math.round(b * a + bgRgb[2] * (1 - a))})`, opacity: POSTER_HALO_OPACITY };
   };
-  for (const halo of posterHalos(C, masks, palette, width, height, rotation)) {
+  for (const halo of posterHalos(C, waterVisible ? masks : undefined, palette, width, height, rotation)) {
     const weight = halo.weight ? ` font-weight="${halo.weight}"` : "";
     const open = (paint: string) =>
       `<text x="${n(C.cx + halo.tracking / 2)}" y="${n(halo.baseline)}" text-anchor="middle" font-family='${halo.family}'${weight} font-size="${n(halo.fontSize)}" letter-spacing="${n(halo.tracking)}" fill="none"${paint} stroke-width="${n(halo.lineWidth)}" stroke-linejoin="round">`;
@@ -1324,7 +1336,7 @@ export function sceneToSvg(
     Math.max(1, width - 32),
   );
   const poster = params.label && params.labelStyle === "poster"
-    ? posterTitleSvg(params.label, palette, width, height, masks, transparent, params.rotation)
+    ? posterTitleSvg(params.label, palette, width, height, masks, transparent, params.rotation, waterShowsThrough(scene))
     : null;
   if (poster?.artMask) defs.push(poster.artMask);
   if (poster?.scrimMask) defs.push(poster.scrimMask);
