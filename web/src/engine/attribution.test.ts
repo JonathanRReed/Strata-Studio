@@ -341,28 +341,43 @@ describe("poster lockup legibility", () => {
     expect(artAlpha).toContain('<use href="#strata-art" filter="url(#strata-alpha-white)"/>');
   });
 
-  test("a style that paints over the water gets paper halos, not a grey outline", () => {
+  test("a label gets paper halos where the style paints over the water, and water halos where it does not", () => {
     // Waveform and ridgeline styles draw paper-filled occlusion shapes over
-    // the water underlay, so what a viewer sees beneath the title is paper
-    // even where the map says water (Golden Gate's bay under a waveform).
+    // the water underlay, so what a viewer sees beneath the title there is
+    // paper even where the map says water (Golden Gate's bay under a
+    // waveform). Where the rows are interrupted over water, nothing covers
+    // the underlay and the halo stays water-coloured.
     const n = 64 * 64;
     const ocean = new Float32Array(n).fill(1);
     const zero = new Float32Array(n);
     const wet: FeatureMasks = { width: 64, height: 64, building: zero, road: zero, water: ocean, ocean, lake: zero, river: zero, meta: meta({ credits: CREDITS }) };
-    const occluding: Scene = {
-      strokes: [
-        { points: [{ x: 0, y: 300 }, { x: 512, y: 300 }, { x: 512, y: 512 }, { x: 0, y: 512 }], role: "background", fill: true, closed: true },
-        { points: [{ x: 0, y: 300 }, { x: 512, y: 300 }], role: "foreground" },
-      ],
-    };
+    const band = (x0: number, x1: number): Scene["strokes"][number] => ({
+      points: [{ x: x0, y: 0 }, { x: x1, y: 0 }, { x: x1, y: 512 }, { x: x0, y: 512 }],
+      role: "background",
+      fill: true,
+      closed: true,
+    });
+    const line: Scene["strokes"][number] = { points: [{ x: 0, y: 300 }, { x: 512, y: 300 }], role: "foreground" };
     const bg = palette.background;
     const paperRgb = `rgb(${[1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)).join(",")})`;
-    const strokes = (svg: string) => [...svg.matchAll(/<text[^>]*fill="none" stroke="([^"]+)"/g)].map((m) => m[1]);
-    const svg = sceneToSvg(occluding, params, palette, 512, 512, false, wet);
-    expect(strokes(svg)).toEqual([paperRgb, paperRgb]);
-    // The same masks under a style that leaves the underlay visible still get the water halo.
-    const open = sceneToSvg(SCENE, params, palette, 512, 512, false, wet);
+    const strokes = (svg: string) => [...svg.matchAll(/<(?:text|tspan)[^>]*stroke="([^"]+)"/g)].map((m) => m[1]);
+
+    // Occlusion over the whole frame: every halo is paper.
+    const covered = sceneToSvg({ strokes: [band(0, 512), line] }, params, palette, 512, 512, false, wet);
+    expect(strokes(covered).length).toBeGreaterThan(0);
+    for (const stroke of strokes(covered)) expect(stroke).toBe(paperRgb);
+
+    // No occlusion: the same masks give water halos.
+    const open = sceneToSvg({ strokes: [line] }, params, palette, 512, 512, false, wet);
     for (const stroke of strokes(open)) expect(stroke).not.toBe(paperRgb);
+
+    // Occlusion only over the left half (rows interrupted over the water on
+    // the right): the label is haloed in paper on the left and in the
+    // water's colour on the right.
+    const half = sceneToSvg({ strokes: [band(0, 256), line] }, params, palette, 512, 512, false, wet);
+    const colours = new Set(strokes(half));
+    expect(colours.has(paperRgb)).toBe(true);
+    expect([...colours].some((c) => c !== paperRgb)).toBe(true);
   });
 
   test("transparent canvas: a halo over water recolours the art toward the water and adds no alpha", () => {
