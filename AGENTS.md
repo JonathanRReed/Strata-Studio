@@ -1,81 +1,61 @@
-# Strata Studio — Agent Notes
+# AGENTS.md
 
-## Repository layout
+## Values & Defaults
 
-The repository intentionally has three independent Bun package boundaries and is not a workspace monorepo:
+Strata Studio is a static app on Cloudflare Pages plus a separate proxy Worker. All terrain and map geometry goes through the proxy, never direct to AWS or Overpass. CI and local verification use the reserved `.example` fixture origins. Treat this file as strong defaults. If two instructions conflict, or a change would break one of the rules below, stop and ask for human sign-off before proceeding.
 
-- root: launch verification, Playwright, and CI orchestration;
-- `web/`: Vite + React static app deployed to Cloudflare Pages;
-- `workers/proxy/`: hardened Cloudflare Worker for scalar/legacy terrain, bounded map-feature snapshots, optional raw Overpass, and health; social metadata uses static `web/public/og.png`.
+## Verification Loop
 
-Use the Bun version pinned by `packageManager` in the root `package.json`. The `--cwd` flag belongs after the Bun subcommand, for example `bun run --cwd web test` and `bun install --cwd web --frozen-lockfile`.
+Before completing runtime or launch work, run these and fix all errors before reporting back:
 
-## Primary commands
+- Gate: `bun run verify:launch`
+- Typecheck (the gate skips `web`): `bun run typecheck`
+- Audit: `bun run audit`
+- APNG bundle, after the gate builds `web/dist`: `node --test scripts/apng-bundle-regression.mjs`
 
-```bash
-bun run install:frozen
-bun run lint
-bun run typecheck
-bun run test:unit
-bun run build:fixture
-bun run check:wrangler
-bun run test:launch
-bun run verify:launch
-```
+## Failure-Mode Ledger
 
-For local development, use two terminals:
+### Packages and builds
 
-```bash
-bun run dev:proxy
-bun run dev:web
-```
+Keep the three independent package manifests and locks (root, `web/`, `workers/proxy/`). Do not replace them with Bun workspaces.
 
-Do not replace the independent package manifests/locks with Bun workspaces.
+Put `--cwd` after the Bun subcommand.
 
-## Build contract
+- Bad: `bun --cwd web run test`
+- Good: `bun run --cwd web test`
 
-Production builds require explicit values for:
+Never add secrets or arbitrary environment dumps to `build-info.json`. `web/vite.config.ts` emits it into the public `web/dist`.
 
-- `VITE_APP_ORIGIN` — Pages/custom-domain origin;
-- `VITE_TERRAIN_TILE_URL` — deployed proxy `/terrain` route;
-- `VITE_OVERPASS_URL` — deployed proxy `/overpass` route.
+Do not bypass `web/scripts/assert-proxy-first.ts` for production.
 
-They must be absolute HTTPS URLs. Explicit `http://localhost` or loopback values are permitted only outside production. `web/vite.config.ts` emits safe public metadata to `web/dist/build-info.json`; never add secrets or arbitrary environment dumps to it.
+- Bad: bare `vite build`
+- Good: `bun run build`
 
-`web/scripts/assert-proxy-first.ts` is part of `web`'s build script. It validates the emitted `build-info.json` so shell variables and Vite mode files follow the same contract. Do not bypass it for production. CI and local verification use reserved `.example` fixture origins explicitly.
+Preserve all existing unit tests.
 
-## Verification
+### Launch tests and data flow
 
-Preserve all existing unit tests. Before completing runtime or launch work, run the highest-value supported subset of:
+Playwright launch tests use roles and stable accessible names, not pixel snapshots.
 
-```bash
-bun run lint
-bun run typecheck
-bun run test:unit
-bun run build:fixture
-bun run check:wrangler
-bun run test:launch:built
-```
+Network fixtures must keep scalar GeoTIFF terrain and map geometry proxy-first. They must not silently allow direct AWS/Overpass traffic (`DIRECT_DATA_HOSTS` in `tests/launch/smoke.spec.ts`).
 
-Playwright launch tests use roles and stable accessible names, not pixel snapshots. Network fixtures must keep scalar GeoTIFF terrain and map geometry proxy-first and must not silently allow direct AWS/Overpass traffic.
+Terrain is scalar GeoTIFF through `/terrain-geotiff`; the client adapts the configured legacy `/terrain` base. Never interpolate encoded RGB or reuse legacy PNG-derived cache entries.
 
-## Deployment
+OSM features come from `/map-features` snapshots first. Keep raw Overpass off the production critical path.
 
-The static site is the existing **Cloudflare Pages** project (`strata-studio`), not `web/wrangler.jsonc` or a static-assets Worker. The proxy remains a separate Worker with `cache.enabled`.
+Missing geometry means an incomplete preview and must block artwork exports.
 
-Deployment order:
+Geocoding uses policy-compliant one-shot Nominatim requests.
 
-1. verify the repository;
-2. deploy and health-check `workers/proxy/`;
-3. build `web/` with the deployed proxy routes and final app origin;
-4. publish `web/dist` to Cloudflare Pages;
-5. check the app root, `/build-info.json`, proxy `/health`, and the evaluator journey.
+### Deployment
 
 Do not commit, push, deploy, or modify Cloudflare resources unless the user explicitly asks.
 
-## Data sources
+The static site is the existing Cloudflare Pages project `strata-studio`. Do not add `web/wrangler.jsonc` or a static-assets Worker. The proxy stays a separate Worker with `cache.enabled`.
 
-- Basemap: OpenFreeMap vector styles through MapLibre.
-- Terrain: Native 512px Tilezen scalar GeoTIFF (source zooms 0–14) on AWS Open Data through `/terrain-geotiff`. The configured legacy `/terrain` base is adapted by the client. Never interpolate encoded RGB or reuse legacy PNG-derived cache entries.
-- OSM features: protected OpenFreeMap z14 snapshots via `/map-features` are primary. Raw Overpass is off the production critical path. Missing geometry means an incomplete preview and must block artwork exports.
-- Geocoding: policy-compliant one-shot Nominatim requests.
+## Workflows (Load on Demand)
+
+Do not guess multi-step procedures. Read the matching file before executing:
+
+- Deploy: `.agents/skills/deploy/SKILL.md`
+- Runtime verification of the built launch flow: `.claude/skills/verify/SKILL.md`
