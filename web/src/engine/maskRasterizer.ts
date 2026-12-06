@@ -252,7 +252,6 @@ function fillOpenCoastline(
   const entry = borderPos(points[0]);
   const corners = [0, width, width + height, 2 * width + height];
 
-  // Build the closure path in one direction (clockwise from exit to entry).
   const buildClosure = (clockwise: boolean): { x: number; y: number }[] => {
     const span = clockwise
       ? (entry - exit + perimeter) % perimeter
@@ -333,7 +332,6 @@ function drawGeometry(
   buildPath(ctx, geometry, bounds, width, height);
 
   if (geometry.type === 'LineString' || geometry.type === 'MultiLineString') {
-    // Lines are always rendered as strokes.
     ctx.stroke();
   } else if (mode === 'fill') {
     ctx.fill('evenodd');

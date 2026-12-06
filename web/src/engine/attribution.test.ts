@@ -362,12 +362,10 @@ describe("poster lockup legibility", () => {
     const paperRgb = `rgb(${[1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)).join(",")})`;
     const strokes = (svg: string) => [...svg.matchAll(/<(?:text|tspan)[^>]*stroke="([^"]+)"/g)].map((m) => m[1]);
 
-    // Occlusion over the whole frame: every halo is paper.
     const covered = sceneToSvg({ strokes: [band(0, 512), line] }, params, palette, 512, 512, false, wet);
     expect(strokes(covered).length).toBeGreaterThan(0);
     for (const stroke of strokes(covered)) expect(stroke).toBe(paperRgb);
 
-    // No occlusion: the same masks give water halos.
     const open = sceneToSvg({ strokes: [line] }, params, palette, 512, 512, false, wet);
     for (const stroke of strokes(open)) expect(stroke).not.toBe(paperRgb);
 
@@ -408,7 +406,6 @@ describe("poster lockup legibility", () => {
     expect(svg).toContain('mask="url(#strata-lockup-mask)"');
     expect(svg).toContain('mask="url(#strata-scrim-mask)"');
     expect(svg).not.toContain('fill="url(#strata-poster-scrim)"');
-    // Only the masks carry the scrim and the halos.
     const lockup = /<mask id="strata-lockup-mask"[\s\S]*?<\/mask>/.exec(svg)![0];
     const scrimMask = /<mask id="strata-scrim-mask"[\s\S]*?<\/mask>/.exec(svg)![0];
     expect(scrimMask).toContain('fill="url(#strata-poster-scrim-mask)"');

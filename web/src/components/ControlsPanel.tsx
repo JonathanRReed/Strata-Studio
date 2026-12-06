@@ -94,7 +94,6 @@ export function ControlsPanel({
         <StudioSwitcher className="mt-3" studio={studio} onStyleChange={onStyleChange} />
       </header>
 
-      {/* Scrollable body */}
       <div className="px-5 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
         <StyleSection
           studio={studio}

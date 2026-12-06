@@ -80,7 +80,6 @@ export type FeatureInfluenceResult = {
   break_: boolean;
 };
 
-/** Applies building/road/water mask influence to a displacement value. */
 export function applyFeatureInfluence(
   displacement: number,
   u: number,

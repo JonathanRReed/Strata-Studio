@@ -171,7 +171,7 @@ describe("retryWithBackoff", () => {
     const loadingDuringWaits: boolean[] = [];
     let calls = 0;
 
-    loading = true; // set once before the retry loop
+    loading = true;
     const result = await retryWithBackoff(
       () => {
         calls++;

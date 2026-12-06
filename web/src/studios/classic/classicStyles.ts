@@ -121,7 +121,6 @@ export const flow: ArtStyle = {
           // not derivatives measured in normalized u/v coordinates.
           const baseAngle = Math.atan2(grad.dx / (width - 1 || 1), -grad.dy / (height - 1 || 1));
           const angle = baseAngle + (noise(u * 4, v * 4, phase)) * Math.PI * (0.3 + params.noise);
-          // Feature influence: break on interrupt, displace on amplify/flatten, glow
           const res = applyFeatureInfluence(stepLen, u, v, masks, params);
           if (res.break_) break;
           if (res.glow) glow = true;
@@ -161,7 +160,6 @@ export const blueprint: ArtStyle = {
     const { width, height, masks } = input;
     const strokes: Stroke[] = [];
 
-    // Grid overlay
     const gridStep = Math.max(16, params.spacing * 4);
     for (let x = 0; x <= width; x += gridStep) {
       strokes.push({
@@ -180,7 +178,6 @@ export const blueprint: ArtStyle = {
       });
     }
 
-    // Contours — apply feature influence (break/glow/modulate)
     const levels = Math.round(clamp(80 / params.spacing, 5, 30));
     for (const lines of contourLines(input, params, levels)) {
       for (const points of lines) {
@@ -188,7 +185,6 @@ export const blueprint: ArtStyle = {
       }
     }
 
-    // Roads / water in accent — apply feature influence
     for (const line of featureLines(input.features, input.bounds, width, height)) {
       if (line.strataType === "building") {
         strokes.push(...applyInfluenceToLine(line.points, width, height, masks, params, 0.7, 0.9, "accent", line.closed, "building"));
