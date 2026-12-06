@@ -18,7 +18,6 @@ export function shouldAutoFill(currentLabel: string, lastAutoLabel: string | nul
   return lastAutoLabel !== null && trimmed === lastAutoLabel;
 }
 
-/** Geographic center of a bounds box. */
 export function boundsCenter(bounds: GeoBounds): { lat: number; lng: number } {
   return {
     lat: (bounds.north + bounds.south) / 2,

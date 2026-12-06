@@ -312,7 +312,6 @@ describe("poster title block (SVG parity)", () => {
     expect(svg).toContain(`x="${n(C.cx + C.titleLines[0].tracking / 2)}" y="${n(C.titleLines[0].baseline)}"`);
     expect(svg).toContain(`font-family='${POSTER_TITLE_FAMILY}'`);
 
-    // The rule.
     expect(svg).toContain(
       `<rect x="${n(C.rule.x)}" y="${n(C.rule.y)}" width="${n(C.rule.width)}" height="${n(C.rule.height)}"`,
     );
@@ -323,7 +322,6 @@ describe("poster title block (SVG parity)", () => {
     expect(svg).toContain(`font-family='${POSTER_META_FAMILY}'`);
     expect(svg).toContain(`fill="${PALETTE.foreground}"`);
 
-    // The legibility scrim.
     expect(svg).toContain("strata-poster-scrim");
     expect(svg).toContain("linearGradient");
   });
@@ -333,7 +331,6 @@ describe("poster title block (SVG parity)", () => {
     const C = composePosterTitle(longLabel, W, H, META);
 
     const canvas = render(new StubCtx(W, H, true), posterParams(longLabel), metaMasks(META));
-    // A wrapped title emits one fillText per line.
     const canvasTitleFonts = canvas.fillTexts.filter((t) => t.text === C.titleLines[0].text || t.text === C.titleLines[1]?.text);
     expect(canvasTitleFonts.length).toBe(C.titleLines.length);
     for (const tf of canvasTitleFonts) {
@@ -349,7 +346,6 @@ describe("poster title block (SVG parity)", () => {
     const logical = svgOf(posterParams(), metaMasks(META));
     const scaled = svgOf(posterParams(), metaMasks(META), { width: 3000, height: 3000 });
     expect(scaled).toContain('width="3000" height="3000" viewBox="0 0 512 512"');
-    // The poster block's text nodes are identical — geometry is logical.
     const textNodes = (svg: string) => svg.match(/<text[^>]*>[^<]*<\/text>/g) ?? [];
     expect(textNodes(scaled)).toEqual(textNodes(logical));
     // Title and coordinates, each drawn once as a paper halo and once in ink.

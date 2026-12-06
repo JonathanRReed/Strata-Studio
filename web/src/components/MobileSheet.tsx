@@ -159,7 +159,6 @@ export function MobileSheet({
   const studio = activeStyle.studio;
   const controls = buildControlSet(activeStyle.controls);
 
-  // ——— Sheet position ———
   const transform =
     dragY !== null
       ? `translate3d(0, ${dragY}px, 0)`
@@ -169,7 +168,6 @@ export function MobileSheet({
           ? "translate3d(0, 45svh, 0)"
           : "translate3d(0, calc(90svh - var(--sheet-peek)), 0)";
 
-  // ——— Drag on the grab handle (pointer events; snap with velocity bias) ———
   const onHandlePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
     const sheet = sheetRef.current;
     const chrome = chromeRef.current;
@@ -339,7 +337,6 @@ export function MobileSheet({
           ...(dragY !== null ? { transitionProperty: "none" } : {}),
         }}
       >
-        {/* Sheet chrome: grab handle + tab bar + sticky Generate. Always visible. */}
         <div ref={chromeRef} className="shrink-0">
           <button
             ref={handleRef}

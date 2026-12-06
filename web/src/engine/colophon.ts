@@ -68,7 +68,6 @@ export const COLOPHON_RULE_OPACITY = 0.22;
 /** WCAG AA for small text. */
 export const COLOPHON_MIN_CONTRAST = 4.5;
 
-/** Width of `text` set in the colophon face at `fontSize` with tracking. */
 export function colophonTextWidth(text: string, fontSize: number): number {
   const count = [...text].length;
   if (count === 0) return 0;

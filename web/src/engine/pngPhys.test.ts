@@ -62,7 +62,6 @@ function fixtureChunk(type: string, data: number[]): number[] {
   ];
 }
 
-/** Minimal PNG-shaped fixture: signature + IHDR + IDAT + IEND. */
 function minimalPng(extraChunks: number[][] = []): Uint8Array<ArrayBuffer> {
   // IHDR: 1×1, bit depth 8, color type 6 (RGBA)
   const ihdr = fixtureChunk("IHDR", [0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);

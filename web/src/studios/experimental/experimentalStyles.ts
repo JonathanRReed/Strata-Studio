@@ -23,7 +23,6 @@ const expControls: ControlKey[] = [
   "oceanInfluence", "lakeInfluence", "riverInfluence",
 ];
 
-// Variant for styles that don't use all expControls
 const expControlsNoCompressionOcclusion: ControlKey[] = expControls.filter(
   (c) => c !== "compression" && c !== "occlusion",
 );

@@ -638,17 +638,14 @@ export default function MapSelector({
               aspectRatio: String(frameAspect),
             }}
           >
-            {/* Corner brackets */}
             <span className="absolute -left-px -top-px h-3.5 w-3.5 border-l-2 border-t-2 border-ink/90" />
             <span className="absolute -right-px -top-px h-3.5 w-3.5 border-r-2 border-t-2 border-ink/90" />
             <span className="absolute -bottom-px -left-px h-3.5 w-3.5 border-b-2 border-l-2 border-ink/90" />
             <span className="absolute -bottom-px -right-px h-3.5 w-3.5 border-b-2 border-r-2 border-ink/90" />
-            {/* Mid-edge ticks */}
             <span className="absolute left-1/2 top-0 h-2 w-0.5 -translate-x-1/2 bg-ink/90" />
             <span className="absolute bottom-0 left-1/2 h-2 w-0.5 -translate-x-1/2 bg-ink/90" />
             <span className="absolute left-0 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-ink/90" />
             <span className="absolute right-0 top-1/2 h-0.5 w-2 -translate-y-1/2 bg-ink/90" />
-            {/* Center crosshair dot */}
             <span className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ink/90" />
           </div>
         </div>

@@ -95,7 +95,6 @@ export function insertPhysChunk(
   return out;
 }
 
-/** PNG blob → the same PNG with a pHYs chunk declaring `dpi`. */
 export async function withPngDpi(
   blob: Blob,
   dpi: number,
@@ -108,8 +107,6 @@ export async function withPngDpi(
   if (spliced === bytes) return blob;
   return new Blob([spliced], { type: "image/png" });
 }
-
-// --- Download helpers -----------------------------------------------------
 
 function abortError(signal?: AbortSignal): DOMException {
   const reason = signal?.reason;

@@ -91,7 +91,6 @@ export type StyleParams = {
   animationMode: AnimationMode;
   /** Animation speed in loops per second (for live preview). */
   animationSpeed: number;
-  /** Whether to export with a transparent background. */
   transparent: boolean;
 };
 

@@ -151,7 +151,6 @@ describe("transparent-mode compositing", () => {
   it("erases background-role occlusion shapes with destination-out", () => {
     const ctx = new StubCtx(100, 100);
     renderSceneCanvas(ctx.asCtx(), SCENE, PARAMS, PALETTE, 100, 100, true);
-    // The background-role fill is the only fill in the scene.
     const fills = ctx.callsOf("fill");
     expect(fills.length).toBe(1);
     expect(fills[0].gco).toBe("destination-out");
@@ -180,7 +179,6 @@ describe("transparent-mode compositing", () => {
   it("preserves background-role erasure with transparent SVG masks", () => {
     const opaque = sceneToSvg(SCENE, PARAMS, PALETTE, 100, 100, false);
     const transparent = sceneToSvg(SCENE, PARAMS, PALETTE, 100, 100, true);
-    // Opaque output paints the occlusion shape in the background color.
     expect(opaque).toContain(`fill="${PALETTE.background}"`);
     // Transparent output has no painted backdrop; occlusion is a black mask.
     expect(transparent).not.toContain(`fill="${PALETTE.background}"`);

@@ -29,7 +29,6 @@ export type CuratedPlace = {
 };
 
 export const CURATED_PLACES: CuratedPlace[] = [
-  // — Mountains & ridges —
   {
     id: "yosemite",
     name: "Yosemite Valley",
@@ -117,7 +116,6 @@ export const CURATED_PLACES: CuratedPlace[] = [
     zoom: 12,
     presetId: "survey",
   },
-  // — Coasts, fjords & islands —
   {
     id: "lofoten",
     name: "Lofoten Wall",
@@ -191,7 +189,6 @@ export const CURATED_PLACES: CuratedPlace[] = [
     presetId: "monolith",
     wantsFeatures: true,
   },
-  // — Street grids & water cities —
   {
     id: "manhattan",
     name: "Manhattan",
@@ -242,7 +239,6 @@ export const CURATED_PLACES: CuratedPlace[] = [
     presetId: "iron-filings",
     wantsFeatures: true,
   },
-  // — Deserts & the strange —
   {
     id: "erg-chebbi",
     name: "Erg Chebbi",

@@ -58,7 +58,6 @@ type Props = {
     onCustomizeArtwork: (opener: HTMLElement) => void;
     onDismiss: () => void;
   } | null;
-  // Viewfinder wiring
   bounds: GeoBounds;
   mapZoom: number;
   onBoundsChange: (

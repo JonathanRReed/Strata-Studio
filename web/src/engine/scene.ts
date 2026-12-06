@@ -187,7 +187,6 @@ export type PosterLayout = {
   titleBaseline: number;
   ruleY: number;
   subBaseline: number;
-  /** Half the rule's length. */
   ruleHalf: number;
   ruleThickness: number;
 };

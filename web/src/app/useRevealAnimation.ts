@@ -11,7 +11,6 @@ import type {
   StyleParams,
 } from "../engine/types.ts";
 
-/** Total duration of the one-shot draw-in reveal. */
 export const REVEAL_DURATION_MS = 1400;
 
 /**
@@ -61,7 +60,6 @@ export function prefersReducedMotion(): boolean {
   );
 }
 
-/** Params equality ignoring the given keys. */
 export function paramsEqualExcept(
   a: StyleParams,
   b: StyleParams,

@@ -528,9 +528,7 @@ describe("style registry", () => {
     for (const styleId of classicStyleIds) {
       const style = allStyles.find((s) => s.id === styleId)!;
       const baseParams = { ...defaultStyleParams, ...style.defaultParams };
-      // Without influence: normal generation
       const sceneNoInfluence = style.generate(inputWithMasks, baseParams);
-      // With building influence + interrupt mode: should break strokes
       const sceneWithInfluence = style.generate(inputWithMasks, {
         ...baseParams,
         buildingInfluence: 100,
@@ -552,7 +550,6 @@ describe("style registry", () => {
   });
 
   it("type-aware feature influence: water influence does not affect road lines", () => {
-    // Build a mask with water covering the center
     const maskW = 120, maskH = 120;
     const building = new Float32Array(maskW * maskH);
     const road = new Float32Array(maskW * maskH);
@@ -560,7 +557,6 @@ describe("style registry", () => {
     const lake = new Float32Array(maskW * maskH);
     const river = new Float32Array(maskW * maskH);
     const water = new Float32Array(maskW * maskH);
-    // Fill center with water mask
     for (let y = 40; y < 80; y++) {
       for (let x = 40; x < 80; x++) {
         ocean[y * maskW + x] = 1.0;
@@ -776,10 +772,8 @@ describe("animation engine", () => {
         { points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] },
       ],
     };
-    // At progress 0, no strokes should be visible
     const atStart = sceneWithDrawProgress(scene, 0);
     expect(atStart.strokes.length).toBe(0);
-    // At progress 1, all strokes should be fully visible
     const atEnd = sceneWithDrawProgress(scene, 1);
     expect(atEnd.strokes.length).toBe(2);
   });
@@ -1108,9 +1102,7 @@ describe("transparent rendering", () => {
 
   it("SVG with transparent=true omits the background rect", () => {
     const svg = renderStyleSvg(waveformTerrain.id, testInput, { ...defaultStyleParams, ...waveformTerrain.defaultParams }, undefined, true);
-    // Should NOT contain a standalone background <rect> (stroke fills are ok)
     expect(svg.replace(/<defs>[\s\S]*?<\/defs>/g, "")).not.toMatch(/<rect[^>]*fill="[^"]*"[^>]*\/>/);
-    // Should still have paths
     expect(svg).toContain("<path");
   });
 
