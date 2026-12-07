@@ -16,7 +16,6 @@
 import type { StyleParams, AnimationMode } from "./types.ts";
 import type { Scene, Stroke, ScenePoint } from "./scene.ts";
 
-/** Number of frames in a single animation loop. */
 export const DEFAULT_FRAMES = 24;
 export const DEFAULT_FPS = 24;
 
@@ -175,12 +174,10 @@ export function animateScene(
   }
 }
 
-/** Whether a given animation mode requires per-frame scene regeneration. */
 export function needsRegeneration(mode: AnimationMode): boolean {
   return mode === "drift";
 }
 
-/** Whether a given animation mode uses post-processing on a static scene. */
 export function needsPostProcess(mode: AnimationMode): boolean {
   return mode === "draw" || mode === "parallax";
 }

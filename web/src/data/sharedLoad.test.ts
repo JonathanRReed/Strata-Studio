@@ -52,7 +52,7 @@ describe("attachSubscriber (shared tile loads)", () => {
     const shared = makeShared<string>();
     const withSignal = new AbortController();
     const p1 = attachSubscriber(shared, withSignal.signal);
-    const p2 = attachSubscriber(shared); // no signal — cannot abort
+    const p2 = attachSubscriber(shared);
 
     withSignal.abort();
     await expect(p1).rejects.toThrow("Aborted");

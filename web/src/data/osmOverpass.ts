@@ -201,7 +201,6 @@ function assembleRings(memberNodeLists: number[][]): number[][] {
   return rings;
 }
 
-/** Chains open ways into maximal polylines by shared endpoint node IDs. */
 function chainOpenWays(memberNodeLists: number[][]): number[][] {
   const remaining = memberNodeLists
     .map((nodes) => [...nodes])

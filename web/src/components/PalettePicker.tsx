@@ -214,14 +214,12 @@ export function PalettePicker({
   const baseId = isEditingCustom ? selectedId : null;
   const baseName = isEditingCustom ? selectedName : `${selectedName} (custom)`;
 
-  // Track which custom palette id the editor is currently editing.
   if (isOpen && baseId) {
     editingIdRef.current = baseId;
   } else if (!isOpen) {
     editingIdRef.current = null;
   }
 
-  // Close the editor if the custom palette it was editing is deleted.
   useEffect(() => {
     if (isOpen && editingIdRef.current && !allPalettes[editingIdRef.current]) {
       setIsOpen(false);

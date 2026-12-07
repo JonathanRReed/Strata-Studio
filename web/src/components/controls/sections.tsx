@@ -331,7 +331,6 @@ export function FeaturesSection({
     controls.has("buildingInfluence") || controls.has("roadInfluence") || controls.has("waterInfluence") ||
     controls.has("oceanInfluence") || controls.has("lakeInfluence") || controls.has("riverInfluence");
 
-  // FEATURES status chip: parse the building count out of the summary line.
   const buildingCount = featureInfo?.match(/Loaded (\d+) buildings/)?.[1];
   const featureChip = isFeatureLoading ? (
     <span className="status-live text-ink-muted">Fetching features</span>
@@ -381,7 +380,6 @@ export function FeaturesSection({
       {!hasFeatures && <p className="text-[12px] leading-relaxed text-ink-muted">Terrain-only preview. Street, building and water effects require a successful map-feature download.</p>}
       {hasFeatureControls && (
       <fieldset aria-label="Map feature effects" disabled={!hasFeatures || !!featureError || isFeatureLoading} className="flex flex-col gap-3.5 border-l border-hairline pl-2.5 disabled:opacity-50">
-        {/* Buildings */}
         {controls.has("buildingInfluence") && (
           <>
             <Slider
@@ -401,7 +399,6 @@ export function FeaturesSection({
             />
           </>
         )}
-        {/* Roads */}
         {controls.has("roadInfluence") && (
           <>
             <Slider
@@ -421,7 +418,6 @@ export function FeaturesSection({
             />
           </>
         )}
-        {/* Water — combined */}
         {controls.has("waterInfluence") && (
           <>
             <Slider
@@ -441,7 +437,6 @@ export function FeaturesSection({
             />
           </>
         )}
-        {/* Per-type water toggle */}
         {(controls.has("oceanInfluence") || controls.has("lakeInfluence") || controls.has("riverInfluence")) && (
           <>
             <button

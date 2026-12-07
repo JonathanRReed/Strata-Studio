@@ -243,7 +243,6 @@ describe("fetchTerrain range describes the frame's real terrain", () => {
     expect(range(c.grid.data).min).toBeGreaterThan(-1);
   });
 
-  /** One 512 px tile of gentle terrain at world tile (tx, ty). */
   const gentleTile = (tx: number, ty: number) => {
     const tile = new Float32Array(512 * 512);
     for (let y = 0; y < 512; y++) {

@@ -41,7 +41,6 @@ export type Preset = {
 };
 
 export const presets: Preset[] = [
-  // Experimental presets
   {
     id: "monolith",
     name: "Monolith",
@@ -126,7 +125,6 @@ export const presets: Preset[] = [
     styleId: "terrain-sonogram",
     params: { amplitude: 70, spacing: 3, lineWidth: 1.8, noise: 0.3, seed: "bloom", palette: "desert" },
   },
-  // Classic presets
   {
     id: "topo-classic",
     name: "Topo Classic",

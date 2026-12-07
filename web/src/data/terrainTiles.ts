@@ -460,7 +460,6 @@ const terrainTileLoader = createTerrainTileLoader({
   proxyUrl: CONFIGURED_TERRAIN_PROXY_URL,
 });
 
-/** Run async tasks with a concurrency cap. */
 async function runWithConcurrency<T>(
   tasks: (() => Promise<T>)[],
   limit: number,

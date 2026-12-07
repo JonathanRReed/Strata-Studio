@@ -637,7 +637,6 @@ export default function App() {
     setVariationsOpen(false);
   }, [setParams]);
 
-  // Derived UI state from the per-operation statuses
   const terrainBusy = terrain.status.phase === "fetching" || terrain.status.phase === "rendering";
   const regenPending = autoGen !== null;
   // The stage treats the brief post-mount boot effect and pending live

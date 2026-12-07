@@ -86,7 +86,6 @@ export function useAnimationLoop({
     const style = getStyle(styleId);
     const palette = allPalettes[params.palette] ?? allPalettes[defaultPalette];
 
-    // For non-regeneration modes, generate the scene once.
     if (!needsRegeneration(params.animationMode)) {
       animSceneRef.current = style.generate(input, { ...params, phase: 0 });
     } else {
@@ -119,7 +118,6 @@ export function useAnimationLoop({
       previousFrame = frame;
 
       if (needsRegeneration(currentParams.animationMode)) {
-        // Drift: regenerate with continuous phase
         const animParams = { ...currentParams, phase };
         renderStyleCanvas(styleId, ctx, input, animParams, allPalettes);
       } else {
