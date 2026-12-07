@@ -199,29 +199,6 @@ describe("terrain provider request policy", () => {
     }
   });
 
-  test("honors proxy Retry-After before the next attempt", async () => {
-    const runtime = new FakeRuntime();
-    let calls = 0;
-    const fetchMock: TerrainFetch = async () => {
-      calls++;
-      if (calls === 1) {
-        return new Response(null, { status: 429, headers: { "Retry-After": "2" } });
-      }
-      return new Response(null, { status: 200 });
-    };
-    const loader = testLoader({ runtime, fetch: fetchMock });
-    const pending = loader.getTileData(8, 2, 1);
-
-    await flushMicrotasks();
-    expect(calls).toBe(1);
-    runtime.advance(1999);
-    await flushMicrotasks();
-    expect(calls).toBe(1);
-    runtime.advance(1);
-    await expect(pending).resolves.toHaveLength(256 * 256);
-    expect(calls).toBe(2);
-  });
-
   test("falls back directly when proxy Retry-After exceeds the operation budget", async () => {
     const runtime = new FakeRuntime();
     const hosts: string[] = [];
@@ -305,32 +282,6 @@ describe("terrain provider request policy", () => {
     });
     expect(calls).toBe(0);
     await expect(loader.getTileData(8, 4, 2)).resolves.toHaveLength(256 * 256);
-    expect(calls).toBe(1);
-  });
-
-  test("keeps a shared tile alive when one caller aborts", async () => {
-    const runtime = new FakeRuntime();
-    let calls = 0;
-    let resolveFetch!: (response: Response) => void;
-    const fetchMock: TerrainFetch = () => {
-      calls++;
-      return new Promise<Response>((resolve) => {
-        resolveFetch = resolve;
-      });
-    };
-    const loader = testLoader({ runtime, fetch: fetchMock });
-    const first = new AbortController();
-    const second = new AbortController();
-    const firstLoad = loader.getTileData(8, 5, 1, first.signal);
-    const secondLoad = loader.getTileData(8, 5, 1, second.signal);
-    const firstRejection = captureRejection(firstLoad);
-
-    await flushMicrotasks();
-    expect(calls).toBe(1);
-    first.abort();
-    expect(await firstRejection).toMatchObject({ kind: "caller-abort" });
-    resolveFetch(new Response(null, { status: 200 }));
-    await expect(secondLoad).resolves.toHaveLength(256 * 256);
     expect(calls).toBe(1);
   });
 

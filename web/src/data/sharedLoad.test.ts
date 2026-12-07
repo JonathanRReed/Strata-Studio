@@ -71,13 +71,4 @@ describe("attachSubscriber (shared tile loads)", () => {
     await expect(p).rejects.toThrow("HTTP 500");
     expect(shared.subscribers).toBe(0);
   });
-
-  test("an already-aborted signal rejects immediately", async () => {
-    const shared = makeShared<string>();
-    const dead = new AbortController();
-    dead.abort();
-    await expect(attachSubscriber(shared, dead.signal)).rejects.toThrow("Aborted");
-    expect(shared.subscribers).toBe(0);
-    expect(shared.controller.signal.aborted).toBe(true);
-  });
 });

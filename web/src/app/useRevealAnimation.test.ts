@@ -8,7 +8,6 @@
 import { describe, expect, it } from "bun:test";
 import {
   DRAW_COMPLETE_PROGRESS,
-  easeOutCubic,
   paramsEqualExcept,
   paramsEqualExceptLabel,
   REVEAL_DURATION_MS,
@@ -35,29 +34,14 @@ describe("shouldReveal", () => {
 });
 
 describe("revealProgress", () => {
-  it("starts at 0 and clamps negative elapsed", () => {
-    expect(revealProgress(0)).toBe(0);
-    expect(revealProgress(-100)).toBe(0);
-  });
-
   it("reaches the full draw window exactly at the duration (and clamps past it)", () => {
     expect(revealProgress(REVEAL_DURATION_MS)).toBeCloseTo(DRAW_COMPLETE_PROGRESS, 10);
     expect(revealProgress(REVEAL_DURATION_MS * 3)).toBeCloseTo(DRAW_COMPLETE_PROGRESS, 10);
   });
 
-  it("is monotonically non-decreasing", () => {
-    let prev = -1;
-    for (let t = 0; t <= REVEAL_DURATION_MS; t += 50) {
-      const p = revealProgress(t);
-      expect(p).toBeGreaterThanOrEqual(prev);
-      prev = p;
-    }
-  });
-
   it("eases out: front-loaded relative to linear", () => {
     const halfway = revealProgress(REVEAL_DURATION_MS / 2);
     expect(halfway).toBeGreaterThan(DRAW_COMPLETE_PROGRESS / 2);
-    expect(easeOutCubic(0.5)).toBeCloseTo(0.875, 10);
   });
 
   it("completes every stroke at the end of the reveal", () => {

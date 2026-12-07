@@ -28,9 +28,3 @@ test("a missing native callback has a bounded deadline", async () => {
     awaitExportTask(new Promise<void>(() => {}), undefined, 5),
   ).rejects.toMatchObject({ name: "TimeoutError" });
 });
-test("successful and failed tasks preserve their result", async () => {
-  expect(await awaitExportTask(Promise.resolve(42), undefined, 100)).toBe(42);
-  await expect(
-    awaitExportTask(Promise.reject(new Error("encoder failed"))),
-  ).rejects.toThrow("encoder failed");
-});

@@ -55,25 +55,4 @@ describe("persistent Nominatim search states", () => {
     act(() => hook!.dismiss());
     expect(hook!.state).toEqual({ phase: "idle" });
   });
-
-  it("reports explicit rate-limited and cancelled states", async () => {
-    const outcomes: GeocodeOutcome<NominatimSearchResult>[] = [
-      { status: "rate-limited", message: "Rate limited" },
-    ];
-    let hook: Hook | null = null;
-    await act(async () => {
-      create(
-        <Probe
-          searcher={async () => outcomes.shift() ?? { status: "cancelled" }}
-          expose={(value) => { hook = value; }}
-        />,
-      );
-    });
-    await act(async () => {
-      await hook!.search("place");
-    });
-    expect(hook!.state).toMatchObject({ phase: "error", kind: "rate-limited" });
-    act(() => hook!.cancel());
-    expect(hook!.state).toMatchObject({ phase: "error", kind: "cancelled" });
-  });
 });

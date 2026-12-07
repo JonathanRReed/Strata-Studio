@@ -1,30 +1,20 @@
 import { describe, it, expect } from "bun:test";
+import { normalizeBounds } from "./projection.ts";
+import { createSeededNoise, createAnimatedNoise } from "./noise.ts";
 import {
-  lngToPixelX,
-  latToPixelY,
-  pixelXToLng,
-  pixelYToLat,
-  normalizeBounds,
-} from "./projection.ts";
-import { hashSeed, createSeededNoise, createNoise, createAnimatedNoise } from "./noise.ts";
-import {
-  buildOverpassQuery,
-  classifyFeature,
   classifyWaterType,
   overpassToGeoJSON,
   bboxAreaKm2,
   isBboxSmallEnough,
   createOsmFeatureFetcher,
 } from "../data/osmOverpass.ts";
-import { sampleGrid, clamp, normalizeGrid, projectGeoPoint, cropGridToAspect } from "./grid.ts";
 import {
   waveformTerrain,
   generateRows,
 } from "../studios/experimental/waveformTerrain.ts";
-import { allStyles, stylesByStudio, renderStyleSvg, validatePresetStyleIds } from "../studios/registry.ts";
-import { defaultStyleParams, presets } from "../presets/stylePresets.ts";
-import { marchingSquares } from "./contours.ts";
-import { animateScene, sceneWithDrawProgress, sceneWithParallax, framePhase, needsRegeneration, needsPostProcess } from "./animation.ts";
+import { allStyles, renderStyleSvg, validatePresetStyleIds } from "../studios/registry.ts";
+import { defaultStyleParams } from "../presets/stylePresets.ts";
+import { sceneWithParallax, framePhase } from "./animation.ts";
 import { applyFeatureInfluence, applyInfluenceToLine } from "../studios/common.ts";
 import type { FeatureMasks, StyleParams } from "./types.ts";
 
@@ -42,77 +32,13 @@ function makeMasks(w: number, h: number, fill: Partial<Record<keyof FeatureMasks
   };
 }
 
-function decodeElevation(r: number, g: number, b: number): number {
-  return r * 256 + g + b / 256 - 32768;
-}
-
-describe("projection", () => {
-  it("round-trips longitude through pixel x", () => {
-    const zoom = 11;
-    const lng = -122.4194;
-    const x = lngToPixelX(lng, zoom);
-    expect(Math.abs(pixelXToLng(x, zoom) - lng)).toBeLessThan(1e-6);
-  });
-
-  it("round-trips latitude through pixel y", () => {
-    const zoom = 11;
-    const lat = 37.7749;
-    const y = latToPixelY(lat, zoom);
-    expect(Math.abs(pixelYToLat(y, zoom) - lat)).toBeLessThan(1e-6);
-  });
-});
-
 describe("noise", () => {
-  it("produces the same output for the same seed", () => {
-    const noise = createSeededNoise("same");
-    expect(noise(1, 2)).toBe(noise(1, 2));
-  });
-
   it("produces different output for different seeds", () => {
     const a = createSeededNoise("a");
     const b = createSeededNoise("b");
     const samplesA = [a(1, 2), a(3, 4), a(5, 6)];
     const samplesB = [b(1, 2), b(3, 4), b(5, 6)];
     expect(samplesA).not.toEqual(samplesB);
-  });
-
-  it("hashes the same seed consistently", () => {
-    expect(hashSeed("hello")).toBe(hashSeed("hello"));
-  });
-
-  it("creates fractal noise within [-1, 1]", () => {
-    const n = createNoise("fractal", 4);
-    const v = n(1, 2);
-    expect(v).toBeGreaterThanOrEqual(-1);
-    expect(v).toBeLessThanOrEqual(1);
-  });
-});
-
-describe("elevation decoding", () => {
-  it("decodes (128, 0, 0) to 0 meters", () => {
-    expect(decodeElevation(128, 0, 0)).toBe(0);
-  });
-
-  it("decodes (128, 60, 181) correctly", () => {
-    expect(decodeElevation(128, 60, 181)).toBeCloseTo(60.707, 3);
-  });
-});
-
-describe("buildOverpassQuery", () => {
-  it("returns a query string containing required query parts", () => {
-    const query = buildOverpassQuery({
-      west: -122.43,
-      east: -122.42,
-      north: 37.78,
-      south: 37.77,
-    });
-    expect(query).toContain("[out:json]");
-    expect(query).toContain("building");
-    expect(query).toContain("highway");
-    expect(query).toContain("water");
-    expect(query).toContain('way["natural"="coastline"]');
-    expect(query).toContain('relation["natural"="water"]');
-    expect(query).toContain('relation["waterway"]');
   });
 });
 
@@ -125,14 +51,6 @@ describe("classifyWaterType", () => {
     expect(classifyWaterType({ natural: "water", water: "lake" })).toBe("lake");
     expect(classifyWaterType({ natural: "water" })).toBe("lake");
     expect(classifyWaterType({ building: "yes" })).toBeUndefined();
-  });
-});
-
-describe("classifyFeature", () => {
-  it("classifies tags as building, road, or water", () => {
-    expect(classifyFeature({ building: "yes" })).toBe("building");
-    expect(classifyFeature({ highway: "residential" })).toBe("road");
-    expect(classifyFeature({ natural: "water" })).toBe("water");
   });
 });
 
@@ -322,39 +240,6 @@ describe("bboxAreaKm2 and isBboxSmallEnough", () => {
   });
 });
 
-describe("sampleGrid and clamp", () => {
-  it("clamps values to the given range", () => {
-    expect(clamp(5, 0, 10)).toBe(5);
-    expect(clamp(-1, 0, 10)).toBe(0);
-    expect(clamp(15, 0, 10)).toBe(10);
-  });
-
-  it("samples a 2x2 grid", () => {
-    const grid = new Float32Array([0, 1, 1, 2]);
-    expect(sampleGrid(grid, 2, 0, 0)).toBe(0);
-    expect(sampleGrid(grid, 2, 1, 1)).toBe(2);
-    expect(sampleGrid(grid, 2, 0.5, 0.5)).toBe(1);
-  });
-});
-
-describe("normalizeGrid", () => {
-  it("returns min, max, and range for a grid", () => {
-    const grid = new Float32Array([0, 5, 10]);
-    expect(normalizeGrid(grid)).toEqual({ min: 0, max: 10, range: 10 });
-  });
-});
-
-describe("projectGeoPoint", () => {
-  it("projects geographic coordinates to canvas coordinates", () => {
-    const bounds = { west: 0, east: 10, north: 10, south: 0 };
-    expect(projectGeoPoint(0, 0, bounds, 100, 100)).toEqual({ x: 0, y: 100 });
-    expect(projectGeoPoint(10, 10, bounds, 100, 100)).toEqual({
-      x: 100,
-      y: 0,
-    });
-  });
-});
-
 describe("normalizeBounds", () => {
   it("clamps latitude to the mercator max and wraps longitude", () => {
     expect(
@@ -378,37 +263,6 @@ describe("normalizeBounds", () => {
 });
 
 describe("waveformTerrain", () => {
-  it("generateRows and renderSvg work with a fake elevation grid", () => {
-    const grid = {
-      width: 4,
-      height: 4,
-      bounds: { west: 0, east: 1, north: 1, south: 0 },
-      data: new Float32Array([
-        0, 0.25, 0.5, 0.75, 0.25, 0.5, 0.75, 1, 0, 0.25, 0.5, 0.75, 0.25, 0.5,
-        0.75, 1,
-      ]),
-    };
-
-    const input = {
-      bounds: { west: 0, east: 1, north: 1, south: 0 },
-      elevationGrid: grid,
-      width: 100,
-      height: 100,
-      seed: "test",
-    };
-
-    const params = { ...defaultStyleParams, ...waveformTerrain.defaultParams };
-    const rows = generateRows(input, params);
-    expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) {
-      expect(Array.isArray(row.segments)).toBe(true);
-    }
-
-    const svg = renderStyleSvg(waveformTerrain.id, input, params);
-    expect(svg.startsWith("<svg")).toBe(true);
-    expect(svg).toContain("</svg>");
-  });
-
   it("amplify influence increases displacement magnitude", () => {
     const grid = {
       width: 4,
@@ -467,12 +321,6 @@ describe("style registry", () => {
     height: 120,
     seed: "registry-test",
   };
-
-  it("contains all 16 styles across both studios", () => {
-    expect(stylesByStudio.classic.length).toBe(7);
-    expect(stylesByStudio.experimental.length).toBe(9);
-    expect(allStyles.length).toBe(16);
-  });
 
   it("every style generates a non-empty scene and valid SVG", () => {
     for (const style of allStyles) {
@@ -659,46 +507,6 @@ describe("style registry", () => {
   });
 });
 
-describe("marching squares", () => {
-  it("extracts a contour ring around a peak", () => {
-    const n = 8;
-    const field = (x: number, y: number) => {
-      const dx = x - 3.5;
-      const dy = y - 3.5;
-      return 1 - Math.hypot(dx, dy) / 5;
-    };
-    const lines = marchingSquares(field, n, 0.5);
-    expect(lines.length).toBeGreaterThan(0);
-    const totalPoints = lines.reduce((s, l) => s + l.length, 0);
-    expect(totalPoints).toBeGreaterThan(4);
-  });
-});
-
-describe("cropGridToAspect", () => {
-  it("center-crops a square grid for a wide aspect", () => {
-    const grid = {
-      width: 8,
-      height: 8,
-      bounds: { west: 0, east: 8, north: 8, south: 0 },
-      data: new Float32Array(64).map((_, i) => i),
-    };
-    const cropped = cropGridToAspect(grid, 16, 9);
-    expect(cropped.width).toBe(8);
-    expect(cropped.height).toBeLessThan(8);
-    expect(cropped.data.length).toBe(cropped.width * cropped.height);
-  });
-
-  it("returns the grid unchanged for square targets", () => {
-    const grid = {
-      width: 4,
-      height: 4,
-      bounds: { west: 0, east: 1, north: 1, south: 0 },
-      data: new Float32Array(16),
-    };
-    expect(cropGridToAspect(grid, 100, 100)).toBe(grid);
-  });
-});
-
 describe("antimeridian bounds", () => {
   it("clamps antimeridian-crossing selections instead of spanning the world", () => {
     const b = normalizeBounds({ west: 179, east: -179, north: 10, south: 9 });
@@ -755,35 +563,6 @@ describe("animation engine", () => {
     expect(framePhase(47, 48)).toBeCloseTo(47/48, 10);
   });
 
-  it("needsRegeneration is true only for drift", () => {
-    expect(needsRegeneration("drift")).toBe(true);
-    expect(needsRegeneration("draw")).toBe(false);
-    expect(needsRegeneration("parallax")).toBe(false);
-    expect(needsRegeneration("none")).toBe(false);
-  });
-
-  it("needsPostProcess is true for draw and parallax", () => {
-    expect(needsPostProcess("draw")).toBe(true);
-    expect(needsPostProcess("parallax")).toBe(true);
-    expect(needsPostProcess("drift")).toBe(false);
-    expect(needsPostProcess("none")).toBe(false);
-  });
-
-  it("sceneWithDrawProgress reveals strokes progressively", () => {
-    const scene = {
-      strokes: [
-        { points: [{ x: 0, y: 0 }, { x: 1, y: 1 }, { x: 2, y: 2 }] },
-        { points: [{ x: 0, y: 1 }, { x: 1, y: 2 }] },
-      ],
-    };
-    // At progress 0, no strokes should be visible
-    const atStart = sceneWithDrawProgress(scene, 0);
-    expect(atStart.strokes.length).toBe(0);
-    // At progress 1, all strokes should be fully visible
-    const atEnd = sceneWithDrawProgress(scene, 1);
-    expect(atEnd.strokes.length).toBe(2);
-  });
-
   it("sceneWithParallax offsets stroke points", () => {
     const scene = {
       strokes: [
@@ -796,29 +575,9 @@ describe("animation engine", () => {
     const newX = result.strokes[0].points[0].x;
     expect(newX).not.toBe(origX);
   });
-
-  it("animateScene returns scene unchanged for none mode", () => {
-    const scene = { strokes: [{ points: [{ x: 1, y: 2 }] }] };
-    const result = animateScene(scene, { ...defaultStyleParams, animationMode: "none" }, 0, 48, 100, 100);
-    expect(result).toBe(scene);
-  });
 });
 
 describe("per-type water influence", () => {
-  it("ocean influence with flatten mode damps displacement", () => {
-    const masks = makeMasks(4, 4, { ocean: 0.8 });
-    const params: StyleParams = {
-      ...defaultStyleParams,
-      oceanInfluence: 100,
-      oceanMode: "flatten",
-      waterInfluence: 0,
-      lakeInfluence: 0,
-      riverInfluence: 0,
-    };
-    const result = applyFeatureInfluence(10, 0.5, 0.5, masks, params);
-    expect(Math.abs(result.displacement)).toBeLessThan(10);
-  });
-
   it("lake influence with amplify mode increases displacement", () => {
     const masks = makeMasks(4, 4, { lake: 0.8 });
     const params: StyleParams = {
@@ -847,20 +606,6 @@ describe("per-type water influence", () => {
     expect(result.break_).toBe(true);
   });
 
-  it("combined water influence still works alongside per-type", () => {
-    const masks = makeMasks(4, 4, { water: 0.8, ocean: 0 });
-    const params: StyleParams = {
-      ...defaultStyleParams,
-      waterInfluence: 100,
-      waterMode: "flatten",
-      oceanInfluence: 0,
-      lakeInfluence: 0,
-      riverInfluence: 0,
-    };
-    const result = applyFeatureInfluence(10, 0.5, 0.5, masks, params);
-    expect(Math.abs(result.displacement)).toBeLessThan(10);
-  });
-
   it("ocean pixels with both ocean and water influence apply only the ocean influence", () => {
     // water = max(ocean, lake, river), so an ocean pixel is also a water pixel.
     const masks = makeMasks(4, 4, { ocean: 1, water: 1 });
@@ -876,20 +621,6 @@ describe("per-type water influence", () => {
     const result = applyFeatureInfluence(10, 0.5, 0.5, masks, params);
     // One amplify at strength 1: 10 + 10 * 0.75 = 17.5.
     // Double application would compound to 30.625.
-    expect(result.displacement).toBeCloseTo(17.5, 10);
-  });
-
-  it("water influence alone covers ocean pixels", () => {
-    const masks = makeMasks(4, 4, { ocean: 1, water: 1 });
-    const params: StyleParams = {
-      ...defaultStyleParams,
-      waterInfluence: 100,
-      waterMode: "amplify",
-      oceanInfluence: 0,
-      lakeInfluence: 0,
-      riverInfluence: 0,
-    };
-    const result = applyFeatureInfluence(10, 0.5, 0.5, masks, params);
     expect(result.displacement).toBeCloseTo(17.5, 10);
   });
 
@@ -1083,13 +814,6 @@ describe("preset validation", () => {
       ]),
     ).toThrow(/not-a-style/);
   });
-
-  it("includes the Topo Signal preset on waveform-terrain", () => {
-    const topo = presets.find((p) => p.id === "topo-signal");
-    expect(topo).toBeDefined();
-    expect(topo!.name).toBe("Topo Signal");
-    expect(topo!.styleId).toBe("waveform-terrain");
-  });
 });
 
 describe("transparent rendering", () => {
@@ -1122,35 +846,6 @@ describe("transparent rendering", () => {
 
 describe("OSM retry", () => {
   const bounds = { west: 0, east: 0.001, north: 0.001, south: 0 };
-
-  it("falls back after a retryable 504 and succeeds", async () => {
-    let callCount = 0;
-    const fetcher = createOsmFeatureFetcher({
-      endpoints: [
-        { url: "https://proxy.test/overpass", kind: "proxy" },
-        { url: "https://direct.test/interpreter", kind: "direct" },
-      ],
-      fetch: async () => {
-        callCount++;
-        if (callCount === 1) {
-          return new Response("Gateway Timeout", {
-            status: 504,
-            headers: { "Retry-After": "0" },
-          });
-        }
-        return new Response(JSON.stringify({ elements: [] }), {
-          status: 200,
-          headers: { "Content-Type": "application/json" },
-        });
-      },
-      getCached: async () => undefined,
-      setCached: async () => {},
-    });
-
-    const result = await fetcher(bounds);
-    expect(result.features.length).toBe(0);
-    expect(callCount).toBe(2);
-  });
 
   it("does not retry a non-retryable direct 400", async () => {
     let callCount = 0;

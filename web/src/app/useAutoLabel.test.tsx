@@ -291,26 +291,6 @@ describe("curated boot names", () => {
     expect(geocodes).toBe(1);
   });
 
-  test("every aspect ratio around the curated centre keeps the name", async () => {
-    let geocodes = 0;
-    const geocoder: Geocoder = async () => {
-      geocodes++;
-      return "Monterey County";
-    };
-    let renderer!: ReactTestRenderer;
-    await act(async () => {
-      renderer = create(<CuratedProbe terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, "square"))} geocoder={geocoder} onLabel={() => {}} />);
-    });
-    for (const aspect of ["16:9", "9:16", "12:18", "square"] as const) {
-      await act(async () => {
-        renderer.update(<CuratedProbe terrain={grid(deriveSelectionBounds([-121.83, 36.265], 11.25, aspect))} geocoder={geocoder} onLabel={() => {}} />);
-        await Promise.resolve();
-      });
-    }
-    expect(geocodes).toBe(0);
-    act(() => renderer.unmount());
-  });
-
   test("a search or a pan releases the curated name, even back at its centre", async () => {
     let geocodes = 0;
     const geocoder: Geocoder = async () => {

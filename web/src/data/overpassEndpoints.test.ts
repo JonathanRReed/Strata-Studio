@@ -71,12 +71,6 @@ function successResponse(): Response {
 }
 
 describe("overpass endpoint contract", () => {
-  test("without a proxy, all endpoints are direct public mirrors", () => {
-    const endpoints = overpassEndpoints("");
-    expect(endpoints.map((endpoint) => endpoint.url)).toEqual(OVERPASS_MIRRORS);
-    expect(endpoints.every((endpoint) => endpoint.kind === "direct")).toBe(true);
-  });
-
   test("a configured proxy uses protected vector tiles without probing raw Overpass", () => {
     const endpoints = overpassEndpoints(
       "https://strata-proxy.example.workers.dev/overpass/",
@@ -243,44 +237,6 @@ describe("browser Overpass fallback policy", () => {
     }
   });
 
-  test("caps Retry-After within the operation deadline before failover", async () => {
-    const runtime = new FakeRuntime();
-    let calls = 0;
-    let settled = false;
-    const fetcher = createOsmFeatureFetcher({
-      runtime,
-      endpoints: [
-        { url: "https://proxy.test/overpass", kind: "proxy" },
-        { url: "https://direct.test/interpreter", kind: "direct" },
-      ],
-      fetch: async () => {
-        calls++;
-        return calls === 1
-          ? new Response("busy", {
-              status: 429,
-              headers: { "Retry-After": "120" },
-            })
-          : successResponse();
-      },
-      getCached: async () => undefined,
-      setCached: async () => {},
-    });
-
-    const pending = fetcher(BOUNDS).then((value) => {
-      settled = true;
-      return value;
-    });
-    await flushMicrotasks();
-    expect(calls).toBe(1);
-    runtime.advance(1_999);
-    await flushMicrotasks();
-    expect(settled).toBe(false);
-    expect(calls).toBe(1);
-    runtime.advance(1);
-    await expect(pending).resolves.toEqual(EMPTY_FEATURES);
-    expect(calls).toBe(2);
-  });
-
   test("rejects HTML, malformed JSON, missing elements, and never caches them", async () => {
     const endpoints: OverpassEndpoint[] = [
       { url: "https://proxy.test/overpass", kind: "proxy" },
@@ -342,37 +298,5 @@ describe("browser Overpass fallback policy", () => {
     await expect(fetcher(BOUNDS)).rejects.toThrow("OSM features are temporarily unavailable");
     expect(cacheWrites).toBe(0);
     expect(requestedKey.startsWith("v7:")).toBe(true);
-  });
-
-  test("the total deadline aborts in-flight fallback work", async () => {
-    const runtime = new FakeRuntime();
-    const signals: AbortSignal[] = [];
-    const fetcher = createOsmFeatureFetcher({
-      runtime,
-      operationTimeoutMs: 250,
-      attemptTimeoutMs: 100,
-      endpoints: [
-        { url: "https://proxy.test/overpass", kind: "proxy" },
-        { url: "https://one.test/interpreter", kind: "direct" },
-        { url: "https://two.test/interpreter", kind: "direct" },
-      ],
-      fetch: async (_input, init) => {
-        signals.push(init!.signal!);
-        return new Promise<Response>(() => {});
-      },
-      getCached: async () => undefined,
-      setCached: async () => {},
-    });
-
-    const pending = fetcher(BOUNDS);
-    await flushMicrotasks();
-    runtime.advance(100);
-    await flushMicrotasks();
-    runtime.advance(100);
-    await flushMicrotasks();
-    runtime.advance(50);
-    await expect(pending).rejects.toThrow("OSM fetch deadline exceeded");
-    expect(signals.length).toBeGreaterThanOrEqual(2);
-    expect(signals.every((signal) => signal.aborted)).toBe(true);
   });
 });

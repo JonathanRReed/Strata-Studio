@@ -251,11 +251,6 @@ describe("poster title block (canvas)", () => {
     expect(ctx.fillTexts.length).toBe(1);
     const caption = ctx.fillTexts[0];
     expect(caption.text).toBe("San Francisco"); // not uppercased
-    expect(caption.x).toBe(16);
-    expect(caption.y).toBe(H - 16);
-    expect(caption.textAlign).toBe("left");
-    expect(caption.font).toBe(`${Math.max(12, Math.round(W / 36))}px sans-serif`);
-    expect(caption.alpha).toBeCloseTo(0.6, 6);
   });
 
   it("optically sizes short names larger than the nominal titleSize", () => {

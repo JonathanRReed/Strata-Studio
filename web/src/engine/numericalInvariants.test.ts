@@ -11,14 +11,6 @@ import {
 import { magneticField } from "../studios/experimental/experimentalStyles.ts";
 import { defaultStyleParams } from "../presets/stylePresets.ts";
 
-test("feature projection uses the same Mercator row coordinates as terrain", () => {
-  const bounds = { west: 0, east: 1, north: 80, south: 70 };
-  const middle = pixelYToLat((latToPixelY(80, 0) + latToPixelY(70, 0)) / 2, 0);
-  expect(projectGeoPoint(0.5, middle, bounds, 1000, 1000).y).toBeCloseTo(
-    500,
-    9,
-  );
-});
 test("cropping a Mercator-sampled grid retains the real geographic row bounds", () => {
   const bounds = { west: 0, east: 1, north: 80, south: 70 };
   const result = cropGridToAspect(

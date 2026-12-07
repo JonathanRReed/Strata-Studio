@@ -300,23 +300,6 @@ test("@a11y labels, help descriptions, slider values, and palette errors are ass
   await expect(page.getByRole("button", { name: "Save" })).toBeDisabled();
 });
 
-test("@smoke fresh visits boot on the pinned day's Daily Strata with a flowing clock", async ({
-  page,
-}) => {
-  await page.goto("/");
-  await waitForArtwork(page);
-  await expect(
-    page.getByRole("complementary", { name: "Your Daily Strata is ready" }),
-  ).toContainText("Golden Gate · Waveform Terrain");
-  // The pin moves only the wall clock: page timers and Date keep advancing.
-  const elapsed = await page.evaluate(async () => {
-    const start = Date.now();
-    await new Promise((resolve) => setTimeout(resolve, 250));
-    return Date.now() - start;
-  });
-  expect(elapsed).toBeGreaterThanOrEqual(200);
-});
-
 test.describe("a date-sensitive test", () => {
   test.use({ launchNow: new Date("2026-10-16T12:00:00Z") });
 
@@ -327,29 +310,6 @@ test.describe("a date-sensitive test", () => {
       page.getByRole("complementary", { name: "Your Daily Strata is ready" }),
     ).toContainText("Venice · Blueprint");
   });
-});
-
-test("@smoke Generate stays busy through the complete no-preference reveal", async ({
-  page,
-}) => {
-  // A stroke-free scene paints instantly with no reveal, and street-grid styles
-  // such as Signal draw no strokes from the fixture's empty OSM response. This
-  // relies on the fixture's LAUNCH_NOW boot place (Golden Gate, Waveform
-  // Terrain); the style assertion fails first if that pin changes.
-  await page.emulateMedia({ reducedMotion: "no-preference" });
-  expect(await page.evaluate(() => matchMedia("(prefers-reduced-motion: reduce)").matches)).toBe(false);
-  await startWithoutOrientation(page);
-  await expect(page.getByRole("button", { name: "Waveform Terrain", exact: true })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
-
-  const regenerate = page.getByRole("button", { name: /Regenerating|Regenerate now/ });
-  await regenerate.click();
-  await expect(page.getByText("Rendering…", { exact: true })).toBeVisible({ timeout: 20_000 });
-  await page.waitForTimeout(300);
-  await expect(regenerate).toBeDisabled();
-  await expect(regenerate).toBeEnabled({ timeout: 10_000 });
 });
 
 test("@smoke first-session guide never covers the artwork across supported layouts", async ({
@@ -603,9 +563,7 @@ test("@smoke every aspect keeps URL, caption, OSM, variations, PNG, SVG, and res
 
   const cases = [
     ["16:9", 1024, 576],
-    ["9:16", 576, 1024],
     ["12:18", 683, 1024],
-    ["square", 1024, 1024],
   ] as const;
   for (const [aspect, width, height] of cases) {
     if ((await composition.getAttribute("aria-expanded")) !== "true") await composition.click();

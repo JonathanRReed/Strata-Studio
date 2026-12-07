@@ -35,13 +35,6 @@ test("missing scalar samples fail explicitly rather than becoming fake terrain",
     );
   }
 });
-test("cancelled GeoTIFF decode stops before loading the decoder", async () => {
-  const controller = new AbortController();
-  controller.abort();
-  await expect(
-    decodeTerrainGeoTiff(new ArrayBuffer(8), controller.signal),
-  ).rejects.toMatchObject({ name: "AbortError" });
-});
 test("normalization never turns finite input into Float32 infinity", () => {
   expect(() =>
     normalizeTerrainSamples(

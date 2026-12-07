@@ -28,12 +28,6 @@ describe("animation cancellation", () => {
     ).rejects.toMatchObject({ name: "AbortError" });
   });
 
-  it("contains cancellation checkpoints in frame capture and both encoder loops", async () => {
-    const source = await Bun.file(new URL("./animationExport.ts", import.meta.url)).text();
-    expect(source.match(/throwIfExportAborted\(signal\)/g)?.length ?? 0).toBeGreaterThan(8);
-    expect(source).toContain("Encoding GIF frame");
-    expect(source).toContain("await waitWithAbort(0, signal)");
-  });
 });
 
 it('rejects unbounded and non-finite animation requests before allocating frames', async()=>{

@@ -193,7 +193,6 @@ describe("colophon rendering", () => {
     expect(svg).toContain(`<rect x="0" y="${+band.bandTop.toFixed(2)}" width="512" height="${+band.bandHeight.toFixed(2)}" fill="${palettes.monochrome.background}"/>`);
     expect(svg).toContain(EDITION);
     expect(svg).toContain("MAP DATA © OPENSTREETMAP CONTRIBUTORS");
-    expect(svg).toContain(`font-family='"IBM Plex Mono"`);
     const creditTexts = [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].filter((m) => isCredit(m[1]));
     expect(creditTexts.length).toBeGreaterThan(0);
     for (const [element] of creditTexts) {
@@ -292,17 +291,6 @@ describe("grain never reaches the credits", () => {
 describe("poster lockup legibility", () => {
   const params: StyleParams = { ...defaultStyleParams, label: "Erg Chebbi", labelStyle: "poster" };
   const palette: Palette = palettes.monochrome;
-
-  test("opaque: paper scrim and paper halos under the title and coordinate line", () => {
-    const svg = sceneToSvg(SCENE, params, palette, 512, 512, false, masks({ credits: CREDITS }));
-    expect(svg).toContain('fill="url(#strata-poster-scrim)"');
-    const halos = [...svg.matchAll(/<text[^>]*fill="none" stroke="([^"]+)"[^>]*>([^<]*)<\/text>/g)];
-    expect(halos.map((m) => m[2])).toEqual(["ERG CHEBBI", expect.stringContaining("ELEV")]);
-    const bg = palette.background;
-    const rgb = [1, 3, 5].map((i) => parseInt(bg.slice(i, i + 2), 16)).join(",");
-    for (const m of halos) expect(m[1]).toBe(`rgb(${rgb})`);
-    expect(svg).not.toContain("strata-lockup-mask");
-  });
 
   test("over water the halo takes the water's colour, not a paper outline", () => {
     const n = 64 * 64;

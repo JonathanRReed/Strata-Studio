@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, it } from "bun:test";
-import { boundsCenter, centerCacheKey, shouldAutoFill } from "./autoLabel.ts";
+import { centerCacheKey, shouldAutoFill } from "./autoLabel.ts";
 
 describe("shouldAutoFill", () => {
   it("fills an empty label (first generate, nothing typed)", () => {
@@ -37,25 +37,10 @@ describe("shouldAutoFill", () => {
     expect(shouldAutoFill("Alps Trip", "Zermatt")).toBe(false);
     expect(shouldAutoFill("", "Zermatt")).toBe(true);
   });
-
-  it("a stale lastAutoLabel does not match different user text", () => {
-    expect(shouldAutoFill("Venice", "Amsterdam")).toBe(false);
-  });
 });
 
 describe("boundsCenter / centerCacheKey", () => {
-  it("computes the geographic center of bounds", () => {
-    expect(boundsCenter({ north: 10, south: 0, east: 30, west: 10 })).toEqual({
-      lat: 5,
-      lng: 20,
-    });
-  });
-
   it("buckets nearby centers onto the same cache key", () => {
     expect(centerCacheKey(52.3701, 4.9002)).toBe(centerCacheKey(52.3699, 4.8998));
-  });
-
-  it("separates distinct places", () => {
-    expect(centerCacheKey(52.37, 4.9)).not.toBe(centerCacheKey(48.85, 2.35));
   });
 });

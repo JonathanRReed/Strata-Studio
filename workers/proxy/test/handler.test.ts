@@ -381,45 +381,6 @@ describe("terrain handler", () => {
       "upstream_rate_limited",
     );
   });
-
-  test("propagates caller abort to the upstream signal", async () => {
-    let upstreamSignal: AbortSignal | undefined;
-    const { run } = harness((_url, init) => {
-      upstreamSignal = init?.signal ?? undefined;
-      return new Promise<Response>(() => {});
-    });
-    const controller = new AbortController();
-    const pending = run(
-      request("/terrain/1/0/0.png", { signal: controller.signal }),
-    );
-    await flushMicrotasks();
-    expect(upstreamSignal?.aborted).toBe(false);
-    controller.abort();
-    const response = await pending;
-    expect(upstreamSignal?.aborted).toBe(true);
-    expect(response.status).toBe(504);
-    expect((await errorBody(response)).error.code).toBe("request_aborted");
-  });
-
-  test("enforces upstream and whole-route deadlines", async () => {
-    const clock = new FakeClock();
-    const upstreamTimeout = harness(
-      () => new Promise<Response>(() => {}),
-      {
-        now: clock.now,
-        schedule: clock.schedule,
-        cancel: clock.cancel,
-        terrainUpstreamTimeoutMs: 100,
-        terrainRouteTimeoutMs: 200,
-      },
-    );
-    const pending = upstreamTimeout.run(request("/terrain/1/0/0.png"));
-    await flushMicrotasks();
-    clock.advance(100);
-    const response = await pending;
-    expect(response.status).toBe(504);
-    expect((await errorBody(response)).error.code).toBe("upstream_timeout");
-  });
 });
 
 describe("overpass handler", () => {

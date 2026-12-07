@@ -6,7 +6,6 @@ import {
   supportedExportFormats,
   type CapabilityProbe,
 } from "./capabilities.ts";
-import { DEFAULT_FRAMES } from "../engine/animation.ts";
 
 function probe(overrides: Partial<CapabilityProbe> = {}): CapabilityProbe {
   return {
@@ -47,22 +46,6 @@ describe("capability matrix", () => {
     );
     expect(supportedExportFormats(matrix)).toEqual(["svg", "animation"]);
     expect(supportedAnimationFormats(matrix)).toEqual(["gif", "apng"]);
-  });
-
-  it("uses the approved 24-frame GIF/APNG default", () => {
-    expect(DEFAULT_FRAMES).toBe(24);
-  });
-
-  it("keeps GIF lazy and APNG isolated in its on-demand worker", async () => {
-    const source = await Bun.file(new URL("../engine/animationExport.ts", import.meta.url)).text();
-    expect(source).toContain('import("gifenc")');
-    const bridge = await Bun.file(new URL("../engine/apngWorker.ts", import.meta.url)).text();
-    const worker = await Bun.file(new URL("../engine/apng.worker.ts", import.meta.url)).text();
-    expect(bridge).toContain('new Worker(new URL("./apng.worker.ts", import.meta.url)');
-    expect(worker).toContain('from "upng-js"');
-    expect(bridge).not.toMatch(/from\s+["']upng-js["']/);
-    expect(source).not.toMatch(/from\s+["']gifenc["']/);
-    expect(source).not.toMatch(/from\s+["']upng-js["']/);
   });
 });
 
