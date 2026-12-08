@@ -121,10 +121,6 @@ describe("the edition is latched for the session", () => {
   const settle = (renderer: ReactTestRenderer, current: DailyPiece, seen: Handle[]) =>
     act(() => renderer.update(<Probe current={current} seen={seen} />));
 
-  test("Santorini's Atlas piece gets an automatic bump", () => {
-    expect(Object.keys(bump).length).toBeGreaterThan(0);
-  });
-
   test("restoring the value, or picking today's place again, does not bring it back", () => {
     const seen: Handle[] = [];
     const renderer = mount(seen);

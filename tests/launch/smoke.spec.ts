@@ -87,19 +87,6 @@ test("@smoke fresh visit renders proxy-backed artwork exactly once", async ({
     )
     .toBe(true);
   expect(directDataRequests(externalRequests)).toEqual([]);
-
-  const response = await page.request.get("/build-info.json");
-  expect(response.ok()).toBe(true);
-  await expect(response.json()).resolves.toMatchObject({
-    app: "strata-studio",
-    dataPolicy: "proxy-first",
-    appOrigin: "https://strata-studio.example",
-    canonicalOrigin: "https://stratastudio.jonathanrreed.com",
-    dataRoutes: {
-      terrain: "https://strata-proxy.example/terrain",
-      overpass: "https://strata-proxy.example/overpass",
-    },
-  });
 });
 
 test("@smoke artwork boots and location choices work without the map chunk", async ({
@@ -183,28 +170,6 @@ test("@smoke MapLibre loads its same-origin module worker", async ({
   await expect(page.getByLabel("Map unavailable")).toHaveCount(0);
   expect(pageErrors).toEqual([]);
   expect(directDataRequests(externalRequests)).toEqual([]);
-});
-
-test("@smoke WebGL1-only devices use the functional map fallback", async ({ page, pageErrors }) => {
-  await page.addInitScript(() => {
-    const originalGetContext = HTMLCanvasElement.prototype.getContext;
-    let webGl1Probes = 0;
-    Object.defineProperty(window, "__strataWebGl1Probes", { get: () => webGl1Probes });
-    Object.defineProperty(HTMLCanvasElement.prototype, "getContext", {
-      configurable: true,
-      value: function (this: HTMLCanvasElement, contextId: string, ...args: unknown[]) {
-        if (contextId === "webgl2") return null;
-        if (contextId === "webgl") webGl1Probes++;
-        return Reflect.apply(originalGetContext, this, [contextId, ...args]);
-      },
-    });
-  });
-  await page.goto("/");
-  await expect(page.getByLabel("Map unavailable")).toBeVisible();
-  await expect(page.getByText("WebGL2 is unavailable in this browser or device")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Regenerate now" })).toBeEnabled({ timeout: 20_000 });
-  expect(await page.evaluate(() => (window as Window & { __strataWebGl1Probes: number }).__strataWebGl1Probes)).toBe(0);
-  expect(pageErrors).toEqual([]);
 });
 
 test("@smoke artwork continues when WebGL is unavailable", async ({

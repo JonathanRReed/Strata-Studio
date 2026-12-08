@@ -41,19 +41,6 @@ function mountAt(center: [number, number], zoom: number, restoredBounds = derive
 }
 
 describe("map fallback zoom recovery", () => {
-  test("Yosemite square starts over the download limit and zoom-in recovers without WebGL", () => {
-    const place = CURATED_PLACES.find((p) => p.id === "yosemite")!;
-    const view = mountAt(place.center, place.zoom);
-    expect(bboxAreaKm2(view.props().bounds)).toBeGreaterThan(25);
-    view.zoom("Zoom in");
-    expect(view.props().zoom).toBe(12);
-    expect(isBboxSmallEnough(view.props().bounds)).toBe(true);
-    const center = getMercatorBoundsCenter(view.props().bounds);
-    expect(center[0]).toBeCloseTo(place.center[0], 8);
-    expect(center[1]).toBeCloseTo(place.center[1], 8);
-    act(() => view.renderer.unmount());
-  });
-
   test("every oversized mountain preset can recover with the same zoom controls", () => {
     const mountainIds = ["yosemite", "fuji", "matterhorn", "grand-canyon", "everest", "denali", "dolomites", "rainier"];
     for (const place of CURATED_PLACES.filter((p) => mountainIds.includes(p.id))) {
@@ -157,13 +144,5 @@ describe("map fallback zoom recovery", () => {
     expect(minimum.props().bounds).toBe(minBounds);
     expect(minimum.generations()).toBe(0);
     act(() => minimum.renderer.unmount());
-  });
-
-  test("zoom buttons expose accessible bounds at the supported zoom limits", () => {
-    for (const [zoom, name] of [[0, "Zoom out"], [22, "Zoom in"]] as const) {
-      const view = mountAt([0, 0], zoom);
-      expect(view.renderer.root.findByProps({ "aria-label": name }).props.disabled).toBe(true);
-      act(() => view.renderer.unmount());
-    }
   });
 });

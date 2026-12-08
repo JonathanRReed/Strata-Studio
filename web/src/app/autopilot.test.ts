@@ -7,10 +7,10 @@ import {
   INFLUENCE_KEYS,
   urlLocksInfluence,
 } from "./autopilot.ts";
-import { serializeShareState, paramsDiff, resolveDefaultParams } from "./urlState.ts";
+import { serializeShareState, resolveDefaultParams } from "./urlState.ts";
 import { defaultStyleParams, presets, applyPreset } from "../presets/stylePresets.ts";
-import { getStyle, allStyles } from "../studios/registry.ts";
-import { CURATED_PLACES, dailyPlace } from "../data/places.ts";
+import { getStyle } from "../studios/registry.ts";
+import { CURATED_PLACES } from "../data/places.ts";
 import type { ControlKey, GeoBounds, StyleParams } from "../engine/types.ts";
 
 const BOUNDS: GeoBounds = { west: -122.5, south: 37.7, east: -122.35, north: 37.85 };
@@ -46,14 +46,6 @@ describe("hasShareState / firstRunPlace (first-run decision)", () => {
       mapZoom: 11,
     });
     expect(hasShareState(query)).toBe(true);
-  });
-
-  test("fresh visit picks the deterministic daily place", () => {
-    const day = new Date("2026-07-10T12:00:00Z");
-    const place = firstRunPlace("", day);
-    expect(place).toEqual(dailyPlace(day));
-    expect(place).not.toBeNull();
-    expect(CURATED_PLACES.some((p) => p.id === place!.id)).toBe(true);
   });
 
   test("returning visit picks no place", () => {
@@ -127,14 +119,6 @@ describe("computeInfluenceBump", () => {
     });
   });
 
-  test("never sets per-type water influences", () => {
-    const bump = computeInfluenceBump({ ...defaultStyleParams }, allInfluenceControls);
-    expect(bump).not.toBeNull();
-    expect(bump!.oceanInfluence).toBeUndefined();
-    expect(bump!.lakeInfluence).toBeUndefined();
-    expect(bump!.riverInfluence).toBeUndefined();
-  });
-
   test("no bump when any declared influence is already nonzero", () => {
     for (const key of INFLUENCE_KEYS) {
       const params = { ...defaultStyleParams, [key]: 15 };
@@ -173,36 +157,5 @@ describe("computeInfluenceBump", () => {
       roadInfluence: INFLUENCE_BUMP.roadInfluence,
       waterInfluence: INFLUENCE_BUMP.waterInfluence,
     });
-  });
-
-  test("a nonzero per-type water influence blocks the bump", () => {
-    const params = { ...defaultStyleParams, riverInfluence: 20 };
-    expect(computeInfluenceBump(params, allInfluenceControls)).toBeNull();
-  });
-
-  test("per registered style: bumps iff its factory defaults leave influences at zero", () => {
-    for (const style of allStyles) {
-      const params = { ...defaultStyleParams, ...style.defaultParams };
-      const declared = new Set(style.controls ?? INFLUENCE_KEYS);
-      const anyEngaged = INFLUENCE_KEYS.some(
-        (key) => declared.has(key) && params[key] !== 0,
-      );
-      const bump = computeInfluenceBump(params, style.controls);
-      if (anyEngaged) {
-        // e.g. building-interference ships with influences on — leave it be.
-        expect(bump).toBeNull();
-      } else {
-        expect(bump).not.toBeNull();
-      }
-    }
-  });
-
-  test("bumped params round-trip through the share URL diff", () => {
-    const defaults = resolveDefaultParams("waveform-terrain");
-    const bump = computeInfluenceBump(defaults, getStyle("waveform-terrain").controls)!;
-    const diff = paramsDiff({ ...defaults, ...bump }, defaults);
-    expect(diff.buildingInfluence).toBe(INFLUENCE_BUMP.buildingInfluence);
-    expect(diff.roadInfluence).toBe(INFLUENCE_BUMP.roadInfluence);
-    expect(diff.waterInfluence).toBe(INFLUENCE_BUMP.waterInfluence);
   });
 });

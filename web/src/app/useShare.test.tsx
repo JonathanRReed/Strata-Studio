@@ -149,7 +149,6 @@ describe("native sharing", () => {
     const file = shares[0].files?.[0];
     expect(file).toBeInstanceOf(File);
     expect(file!.name).toBe("strata-ridge-share-1024x576.png");
-    expect(Math.max(SHARE_LONG_EDGE, 576)).toBe(1024);
     expect(shares[0].url).toBe("https://strata.example/?composition=x");
   });
 

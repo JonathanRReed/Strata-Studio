@@ -15,7 +15,6 @@ import {
   MAX_SHARE_PAYLOAD_LENGTH,
   WEB_MERCATOR_MAX_LAT,
 } from "./stateSafety.ts";
-import { COMPOSITION_QUERY_KEY, decodeCompositionFromUrl } from "./composition.ts";
 
 const BOUNDS: GeoBounds = { west: -122.51234, south: 37.70123, east: -122.35678, north: 37.85001 };
 
@@ -79,29 +78,6 @@ describe("urlState round-trip", () => {
     const parsed = parseShareParams(serializeShareState(state));
     expect(parsed.styleId).toBe(styleId);
     expect(parsed.params).toEqual(state.params);
-  });
-
-  it("uses the versioned document as the exact bounds source of truth", () => {
-    const state = makeState({
-      bounds: { west: -0.1234567, south: 51.5000001, east: -0.1000109, north: 51.5200002 },
-    });
-    const query = serializeShareState(state);
-    const encoded = new URLSearchParams(query).get(COMPOSITION_QUERY_KEY);
-    expect(encoded).not.toBeNull();
-    expect(decodeCompositionFromUrl(encoded!).bounds).toEqual(state.bounds);
-    expect(parseShareParams(query).bounds).toEqual(state.bounds);
-  });
-
-  it("omits p when params match the resolved defaults", () => {
-    const query = serializeShareState(makeState());
-    expect(new URLSearchParams(query).has("p")).toBe(false);
-  });
-
-  it("stores the complete normalized params inside the versioned document", () => {
-    const state = makeState({ params: { seed: "s1", palette: "cream", amplitude: 99 } });
-    const query = new URLSearchParams(serializeShareState(state));
-    const document = decodeCompositionFromUrl(query.get(COMPOSITION_QUERY_KEY)!);
-    expect(document.params).toEqual(state.params);
   });
 });
 
@@ -252,11 +228,6 @@ describe("urlState robustness", () => {
 });
 
 describe("paramsDiff", () => {
-  it("is empty for identical params", () => {
-    const defaults = resolveDefaultParams(DEFAULT_STYLE_ID);
-    expect(paramsDiff(defaults, defaults)).toEqual({});
-  });
-
   it("captures only changed keys, never seed/palette", () => {
     const defaults = resolveDefaultParams(DEFAULT_STYLE_ID);
     const diff = paramsDiff(

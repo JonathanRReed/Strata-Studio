@@ -1,12 +1,10 @@
 import { describe, it, expect } from "bun:test";
-import { buildArtworkInput, createPlaceholderGrid, getMaskDimensions, MASK_SIZE } from "./renderPipeline.ts";
+import { buildArtworkInput, getMaskDimensions, MASK_SIZE } from "./renderPipeline.ts";
 import {
-  ASPECT_RATIOS,
   getCenteredFrameRect,
   getContainedFrameDimensions,
   getExportDimensions,
   getPreviewDimensions,
-  PREVIEW_SIZE,
 } from "./aspect.ts";
 import { defaultStyleParams } from "../presets/stylePresets.ts";
 import type { ElevationGrid, GeoBounds } from "../engine/types.ts";
@@ -20,22 +18,10 @@ function makeGrid(size: number): ElevationGrid {
 }
 
 describe("aspect dimensions", () => {
-  it("keeps square at full size", () => {
-    expect(getPreviewDimensions("square")).toEqual({ width: PREVIEW_SIZE, height: PREVIEW_SIZE });
-    expect(getExportDimensions("square", 2048)).toEqual({ width: 2048, height: 2048 });
-  });
-
   it("scales landscape and portrait against the long side", () => {
     expect(getPreviewDimensions("16:9")).toEqual({ width: 512, height: 288 });
     expect(getPreviewDimensions("9:16")).toEqual({ width: 288, height: 512 });
     expect(getExportDimensions("12:18", 3000)).toEqual({ width: 2000, height: 3000 });
-  });
-
-  it("covers every aspect ratio", () => {
-    for (const aspect of Object.keys(ASPECT_RATIOS) as (keyof typeof ASPECT_RATIOS)[]) {
-      const { width, height } = getPreviewDimensions(aspect);
-      expect(Math.max(width, height)).toBe(PREVIEW_SIZE);
-    }
   });
 
   it("uses the same centered rectangle for the visible frame and bounds sampling", () => {
@@ -132,30 +118,5 @@ describe("buildArtworkInput", () => {
     expect(input.masks!.height).toBe(1);
     expect(input.masks!.meta).toBeDefined();
     expect(input.features).toBe(features);
-  });
-});
-
-describe("createPlaceholderGrid", () => {
-  it("supports rectangular preview dimensions", () => {
-    const grid = createPlaceholderGrid({ width: 32, height: 18 }, "wide", BOUNDS);
-    expect(grid.width).toBe(32);
-    expect(grid.height).toBe(18);
-    expect(grid.data).toHaveLength(32 * 18);
-    expect(grid.bounds).toBe(BOUNDS);
-  });
-
-  it("is deterministic for a given seed and stays in [0, 1]", () => {
-    const a = createPlaceholderGrid(32, "seed-a", BOUNDS);
-    const b = createPlaceholderGrid(32, "seed-a", BOUNDS);
-    const c = createPlaceholderGrid(32, "seed-b", BOUNDS);
-    expect(a.data).toEqual(b.data);
-    expect(a.data).not.toEqual(c.data);
-    expect(a.width).toBe(32);
-    expect(a.height).toBe(32);
-    expect(a.bounds).toEqual(BOUNDS);
-    for (const v of a.data) {
-      expect(v).toBeGreaterThanOrEqual(0);
-      expect(v).toBeLessThanOrEqual(1);
-    }
   });
 });

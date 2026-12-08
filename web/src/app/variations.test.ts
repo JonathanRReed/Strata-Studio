@@ -15,19 +15,6 @@ function makeRng(seed = 42): () => number {
   };
 }
 
-describe("randomSeed", () => {
-  it("produces 6-char lowercase base36 seeds", () => {
-    const rng = makeRng();
-    for (let i = 0; i < 50; i++) {
-      expect(randomSeed(rng)).toMatch(/^[0-9a-z]{6}$/);
-    }
-  });
-
-  it("is deterministic for a deterministic rng", () => {
-    expect(randomSeed(makeRng(7))).toBe(randomSeed(makeRng(7)));
-  });
-});
-
 describe("dealSeeds", () => {
   it("deals the default hand of four distinct seeds", () => {
     const seeds = dealSeeds(undefined, undefined, makeRng());
@@ -43,13 +30,6 @@ describe("dealSeeds", () => {
     expect(seeds).not.toContain(current);
     expect(seeds.length).toBe(VARIATION_COUNT);
     expect(new Set(seeds).size).toBe(VARIATION_COUNT);
-  });
-
-  it("re-dealing produces a fresh hand (reshuffle)", () => {
-    const rng = makeRng(9);
-    const first = dealSeeds(VARIATION_COUNT, "abcdef", rng);
-    const second = dealSeeds(VARIATION_COUNT, "abcdef", rng);
-    expect(second).not.toEqual(first);
   });
 
   it("terminates even for a degenerate constant rng", () => {

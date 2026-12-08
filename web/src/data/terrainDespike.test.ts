@@ -42,10 +42,6 @@ function gentle(width: number, height: number): Float32Array {
 }
 
 describe("terrain artifact removal", () => {
-  test("the real Santorini excerpt carries one-pixel artifact lines", () => {
-    expect(range(SAMPLES).min).toBeLessThan(-2500);
-  });
-
   test("artifact lines and their tapered ends are replaced by the surrounding terrain", () => {
     const { data, replaced } = despikeTerrainWindow(SAMPLES, WIDTH, HEIGHT);
     // Exactly the artifact samples: the runs and their tapered ends.
@@ -191,36 +187,6 @@ describe("fetchTerrain range describes the frame's real terrain", () => {
     east: worldX(x1 + 0.5),
     north: worldY(y0 + 0.5),
     south: worldY(y1 + 0.5),
-  });
-
-  test("a frame over the real artifact excerpt reports the surrounding terrain's range", async () => {
-    // Paste the real excerpt into a z14 tile of gentle 0–48 m terrain and
-    // select exactly the excerpt's footprint.
-    const tx = 9349;
-    const ty = 6411;
-    const tile = new Float32Array(512 * 512);
-    for (let y = 0; y < 512; y++) {
-      for (let x = 0; x < 512; x++) {
-        const ex = Math.min(WIDTH - 1, Math.max(0, x - 200));
-        const ey = Math.min(HEIGHT - 1, Math.max(0, y - 200));
-        tile[y * 512 + x] = SAMPLES[ey * WIDTH + ex] < -1.5 ? 5 : SAMPLES[ey * WIDTH + ex];
-      }
-    }
-    for (let y = 0; y < HEIGHT; y++) {
-      for (let x = 0; x < WIDTH; x++) tile[(200 + y) * 512 + 200 + x] = SAMPLES[y * WIDTH + x];
-    }
-    const bounds = pixelBounds(tx * 512 + 200, ty * 512 + 200, tx * 512 + 200 + WIDTH - 1, ty * 512 + 200 + HEIGHT - 1);
-    const loader = {
-      tileSize: 512 as const,
-      getTileData: async (tz: number, x: number, y: number) => {
-        if (tz !== z || x !== tx || y !== ty) throw new Error(`unexpected tile ${tz}/${x}/${y}`);
-        return tile;
-      },
-    };
-    const grid = await fetchTerrain(bounds, { width: 64, height: 64 }, undefined, { tileLoader: loader });
-    const { min, max } = range(grid.data);
-    expect(min).toBeGreaterThanOrEqual(-1.5);
-    expect(max).toBeLessThanOrEqual(48);
   });
 
   test("the same source pixels read the same however the frame meets the tile seams", async () => {

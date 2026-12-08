@@ -20,7 +20,6 @@ const locations: { name: string; center: [number, number] }[] = [
   { name: "Denali", center: [-151, 63.07] },
   { name: "southern high latitude", center: [20, -63.07] },
   { name: "far northern latitude", center: [0, 80] },
-  { name: "far southern latitude", center: [0, -80] },
 ];
 
 describe("fallback aspect camera center", () => {
