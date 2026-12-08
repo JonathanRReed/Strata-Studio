@@ -128,6 +128,24 @@ test("bad binary, oversized bodies, redirects and HTML cannot become cached snap
     expect(h.calls).toHaveLength(2);
   }
 });
+test("a stalled tile body is cancelled within the existing deadline", async () => {
+  let cancelled = false;
+  const h = harness(undefined, {
+    tile: () =>
+      new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true;
+          },
+        }),
+        { headers: { "Content-Type": "application/x-protobuf" } },
+      ),
+    runtime: { overpassUpstreamTimeoutMs: 5, overpassRouteTimeoutMs: 20 },
+  });
+  const response = await h.run();
+  expect(response.status).toBe(504);
+  expect(cancelled).toBe(true);
+});
 const wider = "south=40.7400&west=-74.0100&north=40.7700&east=-73.9700";
 test("larger snapshots never exceed two parallel tile requests", async () => {
   let active = 0,

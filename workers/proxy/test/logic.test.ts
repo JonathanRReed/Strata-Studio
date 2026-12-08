@@ -6,12 +6,17 @@ import {
   CACHE_TERRAIN_OK,
   MAX_BBOX_KM2,
   MAX_BBOX_SPAN_KM,
+  OVERPASS_MAXSIZE_BYTES,
+  OVERPASS_TIMEOUT_SECONDS,
   WEB_MERCATOR_MAX_LAT,
   bboxAreaKm2,
+  buildOverpassQuery,
   canonicalBboxSearch,
   enabledFlag,
   formatCanonicalCoordinate,
   isAllowedOrigin,
+  isJsonContentType,
+  isPngContentType,
   isValidTile,
   parseAllowedOrigins,
   parseCanonicalBbox,
@@ -19,9 +24,21 @@ import {
   sanitizeBuildId,
   sanitizeRetryAfter,
   terrainCacheControl,
+  terrainUpstreamUrl,
 } from "../src/logic";
 
 describe("terrain path parsing", () => {
+  test("parses valid tile coordinates and builds the fixed upstream URL", () => {
+    expect(parseTerrainPath("/terrain/10/163/395.png")).toEqual({
+      z: 10,
+      x: 163,
+      y: 395,
+    });
+    expect(terrainUpstreamUrl({ z: 10, x: 163, y: 395 })).toBe(
+      "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/10/163/395.png",
+    );
+  });
+
   test("accepts zoom bounds and rejects malformed or out-of-range paths", () => {
     expect(parseTerrainPath("/terrain/0/0/0.png")).toEqual({ z: 0, x: 0, y: 0 });
     expect(parseTerrainPath("/terrain/15/32767/32767.png")).toEqual({
@@ -103,10 +120,13 @@ describe("canonical bbox validation", () => {
     expect(WEB_MERCATOR_MAX_LAT).toBeLessThan(90);
     for (const search of [
       "?south=-85.0512&west=0.0000&north=0.0100&east=0.0100",
+      "?south=0.0000&west=0.0000&north=85.0512&east=0.0100",
       "?south=0.0000&west=-180.0001&north=0.0100&east=0.0100",
+      "?south=0.0000&west=0.0000&north=0.0100&east=180.0001",
       "?south=1.0000&west=0.0000&north=1.0000&east=0.0100",
       "?south=0.0000&west=1.0000&north=0.0100&east=1.0000",
       "?south=0.0000&west=179.9000&north=0.0100&east=-179.9000",
+      "?south=0.0000&west=-999.0000&north=0.0100&east=0.0100",
     ]) {
       expect(parseCanonicalBbox(search).ok).toBe(false);
     }
@@ -142,6 +162,31 @@ describe("canonical bbox validation", () => {
   });
 });
 
+describe("fixed Overpass query", () => {
+  test("uses bounded settings and only Strata Studio feature classes", () => {
+    const query = buildOverpassQuery({
+      south: 40.75,
+      west: -73.99,
+      north: 40.76,
+      east: -73.98,
+    });
+    expect(query).toContain(`[timeout:${OVERPASS_TIMEOUT_SECONDS}]`);
+    expect(query).toContain(`[maxsize:${OVERPASS_MAXSIZE_BYTES}]`);
+    expect(query).toContain("(40.7500,-73.9900,40.7600,-73.9800)");
+    expect(query.match(/way\[/g)).toHaveLength(5);
+    expect(query.match(/relation\[/g)).toHaveLength(2);
+    expect(query).toContain('way["building"]');
+    expect(query).toContain('way["highway"]');
+    expect(query).toContain('way["natural"="water"]');
+    expect(query).toContain('way["waterway"]');
+    expect(query).toContain('way["natural"="coastline"]');
+    expect(query).toContain('relation["natural"="water"]');
+    expect(query).toContain('relation["waterway"]');
+    expect(query).not.toContain("node[");
+    expect(query).not.toContain("nwr");
+  });
+});
+
 describe("origin, content-type, flag, and metadata helpers", () => {
   test("parses only exact configured HTTP(S) origins and never wildcard", () => {
     const allowed = parseAllowedOrigins(
@@ -155,6 +200,15 @@ describe("origin, content-type, flag, and metadata helpers", () => {
     expect(isAllowedOrigin("https://studio.example", allowed)).toBe(true);
     expect(isAllowedOrigin("https://studio.example/", allowed)).toBe(false);
     expect(isAllowedOrigin("https://evil.example", allowed)).toBe(false);
+  });
+
+  test("recognizes only JSON and PNG media types needed for cacheable success", () => {
+    expect(isJsonContentType("application/json; charset=utf-8")).toBe(true);
+    expect(isJsonContentType("application/problem+json")).toBe(true);
+    expect(isJsonContentType("text/html")).toBe(false);
+    expect(isJsonContentType(null)).toBe(false);
+    expect(isPngContentType("image/png")).toBe(true);
+    expect(isPngContentType("image/jpeg")).toBe(false);
   });
 
   test("sanitizes retry and build metadata and treats flags fail-closed", () => {
