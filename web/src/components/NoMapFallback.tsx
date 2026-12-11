@@ -143,8 +143,11 @@ export function NoMapFallback({
 
   return (
     <div className="flex h-full w-full flex-col bg-surface" aria-label="Map unavailable">
-      <div className={`shrink-0 border-b border-hairline ${expanded ? "" : "max-lg:hidden"}`}>
-        <div className="flex min-h-11 items-center gap-2 px-3">
+      <div className="shrink-0">
+        {!expanded && <button type="button" aria-label="Expand map" aria-expanded={false}
+          className="h-10 w-full border-b border-hairline text-[12px] text-signal"
+          onClick={(event) => onToggleExpand(event.currentTarget)}>Choose place</button>}
+        <div className={expanded ? "flex min-h-11 items-center gap-2 px-3" : "hidden"}>
           <p className="instrument-label min-w-0 flex-1 truncate text-ink-muted">
             {fmtDeg(centerLat)} {fmtDeg(centerLng)} · Z{Math.round(zoom)} ·{" "}
             <span className={osmEligible ? "text-ok" : "text-ink-faint"}>
@@ -170,8 +173,8 @@ export function NoMapFallback({
             <span aria-hidden="true">{expanded ? "✕" : "⤢"}</span>
           </button>
         </div>
-        <div role="group" aria-label="Map zoom" className="flex items-center justify-between gap-2 border-t border-hairline px-3">
-          <span className="instrument-label text-ink-muted">Zoom</span>
+        <div role="group" aria-label="Map zoom" className="flex items-center justify-center border-hairline">
+          {expanded && <span className="instrument-label text-ink-muted">Zoom</span>}
           <div className="flex">
             <button
               type="button"
@@ -189,7 +192,7 @@ export function NoMapFallback({
             >+</button>
           </div>
         </div>
-        <form onSubmit={handleSubmit} className="flex items-center border-t border-hairline">
+        <form onSubmit={handleSubmit} className={expanded ? "flex items-center border-t border-hairline" : "hidden"}>
           <input
             type="text"
             data-map-initial-focus
@@ -211,10 +214,10 @@ export function NoMapFallback({
         </form>
       </div>
 
-      <div className="relative flex min-h-0 flex-1 flex-col items-center justify-center overflow-hidden bg-ground p-3 text-center">
+      <div className={expanded ? "relative flex min-h-0 flex-1 flex-col items-center overflow-y-auto bg-ground p-3 text-center" : "hidden"}>
         <div role="status" className="flex max-w-md flex-col items-center gap-2">
           <p className="instrument-label text-amber">Map unavailable</p>
-          <p className={`text-[12px] leading-snug text-ink-muted ${expanded ? "" : "max-lg:hidden"}`}>
+          <p className={`text-[12px] leading-snug text-ink-muted ${expanded ? "" : "hidden"}`}>
             {reason}. Artwork generation and location choices still work.
           </p>
           {locationSearch.state.phase !== "idle" && (
@@ -281,22 +284,6 @@ export function NoMapFallback({
           </div>
         )}
 
-        {!expanded && (
-          <button
-            type="button"
-            onClick={(event) => onToggleExpand(event.currentTarget)}
-            aria-label="Expand map"
-            aria-expanded={false}
-            className="absolute inset-0 z-10 flex items-end justify-end p-1 lg:hidden"
-          >
-            <span
-              aria-hidden="true"
-              className="flex h-6 w-6 items-center justify-center rounded-sm border border-hairline-2 bg-ground/80 text-[12px] text-ink-muted"
-            >
-              ⤢
-            </span>
-          </button>
-        )}
       </div>
     </div>
   );

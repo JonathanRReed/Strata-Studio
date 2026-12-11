@@ -12,6 +12,7 @@ import {
   createRng,
   applyFeatureInfluence,
   applyInfluenceToLine,
+  hasActiveFeatureInfluence,
   glowRuns,
   rowsToScene,
   createFeatureAwareRowSampler,
@@ -106,6 +107,7 @@ export const flow: ArtStyle = {
     const gridN = Math.round(clamp(500 / params.spacing, 10, 50));
     const stepLen = 3;
     const steps = Math.round(40 + params.amplitude);
+    const useInfluence = hasActiveFeatureInfluence(masks, params);
 
     for (let gy = 0; gy < gridN; gy++) {
       for (let gx = 0; gx < gridN; gx++) {
@@ -120,11 +122,14 @@ export const flow: ArtStyle = {
           // The path advances in pixels, so rotate the screen-space gradient,
           // not derivatives measured in normalized u/v coordinates.
           const baseAngle = Math.atan2(grad.dx / (width - 1 || 1), -grad.dy / (height - 1 || 1));
-          const angle = baseAngle + (noise(u * 4, v * 4, phase)) * Math.PI * (0.3 + params.noise);
-          const res = applyFeatureInfluence(stepLen, u, v, masks, params);
-          if (res.break_) break;
-          if (res.glow) glow = true;
-          const dispStep = res.displacement;
+          const angle = baseAngle + noise(u * 4, v * 4, phase) * Math.PI * (0.3 + params.noise);
+          let dispStep = stepLen;
+          if (useInfluence) {
+            const res = applyFeatureInfluence(stepLen, u, v, masks, params);
+            if (res.break_) break;
+            if (res.glow) glow = true;
+            dispStep = res.displacement;
+          }
           x += Math.cos(angle) * dispStep;
           y += Math.sin(angle) * dispStep;
           if (x < 0 || x > width || y < 0 || y > height) break;
@@ -267,7 +272,9 @@ export const woodcut: ArtStyle = {
           flush();
           continue;
         }
-        const wobble = (phase > 0 ? rough(u * 8 + (flip ? 40 : 0), v * 8, phase) : rough(u * 8 + (flip ? 40 : 0), v * 8)) * params.noise * rowStep * 0.9;
+        const wobble = params.noise !== 0
+          ? (phase > 0 ? rough(u * 8 + (flip ? 40 : 0), v * 8, phase) : rough(u * 8 + (flip ? 40 : 0), v * 8)) * params.noise * rowStep * 0.9
+          : 0;
         const displacement = wobble - elev * params.amplitude * 0.25;
         const res = applyFeatureInfluence(displacement, u, v, masks, params);
         if (res.break_) {

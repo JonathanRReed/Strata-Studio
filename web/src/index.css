@@ -1,25 +1,18 @@
 @import "tailwindcss";
 
-/*
- * Strata Studio design tokens — "survey instrument" identity.
- * One accent (survey cyan), a warm-white ink on near-black ground,
- * IBM Plex Mono for every numeric readout, Archivo Variable for chrome
- * (expanded width for the wordmark/headings, normal width for UI).
- * The app deliberately commits to a single dark theme: it is an
- * ink-on-black instrument, not a document.
- */
+/* Charcoal controls, chartreuse selections and a neutral print table. */
 @theme {
-  --color-ground: #0b0b0d;
-  --color-surface: #131318;
-  --color-surface-2: #17171d;
-  --color-hairline: #3d3d45;
-  --color-hairline-2: #6b6a75;
-  --color-ink: #e9e7e2;
-  --color-ink-muted: #8e8d96;
-  --color-ink-faint: #85848e;
-  --color-signal: #5fb0d4;
-  --color-signal-deep: #2a6e92;
-  --color-alarm: #e06055;
+  --color-ground: #101211;
+  --color-surface: #191b19;
+  --color-surface-2: #262925;
+  --color-hairline: #383c38;
+  --color-hairline-2: #717770;
+  --color-ink: #f5f5ef;
+  --color-ink-muted: #b7bcb4;
+  --color-ink-faint: #a5aba1;
+  --color-signal: #d0f77b;
+  --color-signal-deep: #5c7829;
+  --color-alarm: #ff847a;
   --color-amber: #d9a544;
   --color-ok: #7cbb8c;
 
@@ -161,21 +154,6 @@ body {
   }
 }
 
-/*
- * The caption plate under the artwork. A readout does not slide — it
- * resolves, the way a measurement settles once the instrument stops moving.
- */
-@keyframes strata-readout-in {
-  from {
-    opacity: 0;
-    letter-spacing: 0.34em;
-  }
-  to {
-    opacity: 1;
-    letter-spacing: 0.12em;
-  }
-}
-
 .enter-panel {
   animation: strata-panel-in var(--dur-surface) var(--ease-settle) both;
 }
@@ -191,9 +169,6 @@ dialog.enter-panel::backdrop {
 }
 .enter-banner {
   animation: strata-banner-in var(--dur-state) var(--ease-settle) both;
-}
-.enter-readout {
-  animation: strata-readout-in var(--dur-stage) var(--ease-instrument) both;
 }
 
 /*
@@ -394,13 +369,282 @@ input[type="text"]:focus-visible {
   }
 }
 
-/*
- * ——— Mobile bottom sheet (appended; desktop ≥lg untouched) ———
- * Collapsed-sheet chrome height: 1px top border + 24px grab handle
- * + 45px tab bar (44 + 1 border) + 60px Generate row (8 + 44 + 8),
- * plus the home-indicator safe area. App reserves this much of the
- * viewport below the stage; MobileSheet translates to rest on it.
- */
 :root {
-  --sheet-peek: calc(130px + env(safe-area-inset-bottom, 0px));
+  --sheet-peek: calc(70px + env(safe-area-inset-bottom, 0px));
+  --rail: clamp(340px, 26vw, 390px);
+}
+
+button:enabled, select:enabled { cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
+.studio {
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.studio-header {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: var(--rail) minmax(0, 1fr) auto;
+  align-items: center;
+  min-height: 76px;
+  padding-right: 24px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-hairline);
+}
+
+.wordmark {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 20px;
+  font-weight: 680;
+  letter-spacing: -0.045em;
+  font-size: 23px;
+  font-stretch: 110%;
+}
+
+.wordmark svg, .edition, .terrain-profile { color: var(--color-signal); }
+
+.studio-selection {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 24px;
+  font-size: 16px;
+}
+
+.edition {
+  font: 11px var(--font-mono);
+  letter-spacing: 0.075em;
+  margin-bottom: 4px;
+}
+
+.studio-actions, .tool-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tool-button {
+  justify-content: center;
+  color: var(--color-ink);
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 6px;
+}
+.tool-button:has(span) { padding-inline: 12px; }
+.tool-button:hover { background: var(--color-surface-2); }
+.tool-button:disabled { opacity: 0.55; }
+
+.controls-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--color-surface);
+}
+
+.controls-panel > .studio-switcher { margin: 18px 20px 6px; }
+.studio-switcher { padding: 3px; background: var(--color-ground); }
+.studio-switcher button { border: none; border-radius: 4px; font-weight: 550; }
+.studio-switcher [aria-selected="true"] { color: var(--color-signal); background: #32362f; }
+.section-heading > span:first-child svg { color: var(--color-ink-muted); }
+.section-heading[aria-expanded="true"] > span:first-child svg { color: var(--color-signal); }
+
+.thumb {
+  min-width: 0;
+  padding: 3px 3px 0;
+  border-radius: 7px;
+  border: 1px solid var(--color-hairline);
+  color: var(--color-ink-muted);
+  font-size: 12px;
+  line-height: 1.18;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  align-content: start;
+}
+.thumb:hover { color: var(--color-ink); border-color: var(--color-hairline-2); }
+.thumb[aria-pressed="true"] {
+  color: var(--color-signal);
+  border-color: currentColor;
+  background: #2c3422;
+}
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--color-ground);
+}
+.workbench, .proof {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: #d1d0c9;
+  background-image: radial-gradient(#302e2426 0.8px, transparent 1px);
+  background-size: 16px 16px;
+  background-position: center;
+}
+.workbench {
+  position: relative;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  padding: clamp(20px, 3.6vh, 48px) 4%;
+  container-type: inline-size;
+}
+.print-mat {
+  border: 1px solid #0002;
+  background: #faf9f4;
+  padding: 5px;
+  box-shadow: 0 1px 2px #17161055, 0 5px 9px #17161029, 0 20px 32px -12px #17161045;
+}
+
+.frame-bar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 20px;
+  padding: 12px 24px;
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-hairline);
+}
+.map-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  padding: 6vh max(6vw, (100vw - 1150px) / 2);
+  background: #0a0c0ace;
+}
+.map-locator {
+  width: 144px;
+  height: 86px;
+  flex: none;
+  border: 1px solid var(--color-hairline-2);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.map-locator:focus-within { outline: 2px solid var(--color-signal); }
+.geography {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 24px;
+  line-height: 1.65;
+}
+.map-credit { font-size: 10px; color: var(--color-ink-faint); line-height: 1.2; margin-top: 4px; }
+.terrain-profile { flex: 1; min-width: 0; max-width: 300px; height: 54px; }
+.print-frames {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+.print-frames button {
+  display: grid;
+  place-items: center;
+  grid-template-rows: 20px auto;
+  gap: 4px;
+  padding: 9px;
+  min-width: 56px;
+  border-radius: 6px;
+  color: var(--color-ink-muted);
+  font: 11px var(--font-mono);
+  border: 1px solid transparent;
+}
+.print-frames button:hover { background: var(--color-surface-2); }
+.print-frames [aria-pressed="true"] {
+  border-color: var(--color-signal);
+  color: var(--color-signal);
+  background: #2c3422;
+}
+
+.export-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(380px, 52%);
+}
+.proof { padding: 24px; }
+.proof canvas {
+  max-width: 100%;
+  max-height: min(420px, 66dvh);
+  object-fit: contain;
+  box-shadow: 0 3px 8px #0003, 0 16px 24px #0002;
+}
+.transparent-proof { background: repeating-conic-gradient(#aaa 0 25%, #ddd 0 50%) 0 0 / 16px 16px; }
+.export-options input:checked + span { color: var(--color-signal); background: #2c3422; }
+.export-options [role="alert"], .export-options [role="status"] { overflow-wrap: anywhere; }
+
+@media (width < 80rem) {
+  .frame-bar { gap: 14px; padding-inline: 16px; }
+  .map-locator { width: 112px; }
+  .terrain-profile { display: none; }
+  .studio-selection { padding-inline: 16px; font-size: 14px; }
+}
+
+@media (width < 64rem) {
+  .studio {
+    grid-template-columns: minmax(0, 1fr);
+    padding-bottom: var(--sheet-peek);
+  }
+  .studio-header { grid-template-columns: minmax(0, 1fr) auto; padding: 0; }
+  .wordmark { gap: 8px; font-size: 18px; padding: 0 0 0 14px; }
+  .wordmark svg { width: 29px; }
+  .studio-actions { gap: 1px; padding: 8px 12px 8px 0; }
+  .studio-actions button:last-child { margin-left: 5px; padding-inline: 12px; }
+  .tool-button:has(span) { padding: 0; }
+  .studio-selection {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    border-top: 1px solid var(--color-hairline);
+    justify-content: space-between;
+    min-height: 64px;
+    padding-right: 4px;
+  }
+  .edition { font-size: 10px; }
+  .studio-selection button { min-height: 32px; }
+  .stage { overflow-y: auto; }
+  .workbench { flex: 1 0 auto; padding: 20px 16px; }
+  .frame-bar { display: grid; grid-template-columns: 100px 1fr; padding-block: 14px 20px; gap: 10px 16px; }
+  .map-locator { width: 100%; }
+  .geography { gap: 12px; }
+  .map-overlay { padding: 8px; }
+  .print-frames { grid-column: 1 / -1; }
+  .print-frames button { display: flex; justify-content: center; gap: 7px; height: 44px; padding: 4px; }
+  .mobile-sheet[data-snap="half"] #mobile-sheet-body { margin-bottom: 45svh; }
+  .studio:has(.mobile-sheet[data-snap="half"]) { padding-bottom: 45svh; }
+  .studio:has(.mobile-sheet[data-snap="half"]) .workbench { flex: 1 0 100%; }
+  .studio:has(.mobile-sheet[data-snap="half"]) .art-container { min-height: 0; }
+  input[type="text"], select { font-size: 16px; }
+}
+
+@media (width < 46rem) {
+  .export-layout { grid-template-columns: minmax(0, 1fr); }
+  .proof { height: clamp(96px, 23svh, 205px); padding: 14px; }
+  .proof canvas { max-height: 100%; width: auto; }
+  .export-options { padding: 14px; gap: 12px; }
+  .export-options fieldset label > span { padding-inline: 8px; }
+  .export-options fieldset label > span > span { font-size: 11px; }
+  .export-options button { padding-inline: 8px; }
+}
+
+@media (width < 23rem) {
+  .wordmark { padding-left: 9px; gap: 5px; font-size: 15px; }
+  .wordmark svg { width: 24px; }
+  .studio-actions button:last-child { padding-inline: 10px; }
+  .studio-actions button:last-child svg { display: none; }
+  .studio-selection { padding-left: 10px; font-size: 13px; gap: 0; }
+  .studio-selection > div > div, .studio-selection button { gap: 5px; }
+  .frame-bar { gap: 8px; padding-inline: 10px; }
+  .geography p:first-child { font-size: 11px; }
+}
+
+@media (height < 32rem) and (40rem <= width < 64rem) {
+  .studio-header { grid-template-columns: auto minmax(0, 1fr) auto; min-height: 60px; }
+  .studio-selection { grid-area: 1 / 2; border: 0; min-height: 60px; }
+  .workbench { padding-block: 12px; }
+  .frame-bar { display: flex; }
 }

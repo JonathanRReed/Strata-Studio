@@ -17,26 +17,35 @@ export function applyAlphaPreservingGrain(
   scaleX = 1,
   scaleY = 1,
 ): void {
-  for (let i = 0; i < pixels.length; i += 4) {
-    if (pixels[i + 3] === 0) continue;
-    const pixel = i / 4;
-    const x = Math.min(
-      noiseWidth - 1,
-      Math.floor(((((pixel % width) / scaleX) % 96) * noiseWidth) / 96),
-    );
-    const y = Math.min(
-      noiseWidth - 1,
-      Math.floor(
-        (((Math.floor(pixel / width) / scaleY) % 96) * noiseWidth) / 96,
-      ),
-    );
-    const source = (y * noiseWidth + x) * 4;
-    const amount = noise[source + 3] / 255,
-      contrast = (2 * noise[source]) / 255 - 1;
-    const curve = contrast <= 0 ? dark : light;
-    for (let channel = 0; channel < 3; channel++) {
-      const value = pixels[i + channel];
-      pixels[i + channel] = value + 255 * amount * contrast * curve[value];
+  const height = Math.floor(pixels.length / (width * 4));
+  const maxIdx = noiseWidth - 1;
+  const xMap = new Uint32Array(width);
+  for (let col = 0; col < width; col++) {
+    const x = Math.floor((((col / scaleX) % 96) * noiseWidth) / 96);
+    xMap[col] = (x < maxIdx ? x : maxIdx) * 4;
+  }
+  const yMap = new Uint32Array(height);
+  for (let row = 0; row < height; row++) {
+    const y = Math.floor((((row / scaleY) % 96) * noiseWidth) / 96);
+    yMap[row] = (y < maxIdx ? y : maxIdx) * noiseWidth * 4;
+  }
+
+  let i = 0;
+  for (let row = 0; row < height; row++) {
+    const rowNoiseBase = yMap[row];
+    for (let col = 0; col < width; col++, i += 4) {
+      if (pixels[i + 3] === 0) continue;
+      const source = rowNoiseBase + xMap[col];
+      const amount = noise[source + 3] / 255;
+      const contrast = (2 * noise[source]) / 255 - 1;
+      const factor = 255 * amount * contrast;
+      const curve = contrast <= 0 ? dark : light;
+      const r = pixels[i];
+      const g = pixels[i + 1];
+      const b = pixels[i + 2];
+      pixels[i] = r + factor * curve[r];
+      pixels[i + 1] = g + factor * curve[g];
+      pixels[i + 2] = b + factor * curve[b];
     }
   }
 }

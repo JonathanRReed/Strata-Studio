@@ -6,11 +6,10 @@ import { ASPECT_RATIOS } from "../app/aspect.ts";
 const MAX_BACKING_PX = 4096;
 /** Settle time before the backing store is re-cut and the artwork re-rendered. */
 const RESIZE_DEBOUNCE_MS = 100;
-/** Frame chrome around the canvas: 10px mat padding + 1px border per side. */
-const FRAME_INSET = 2 * (10 + 1);
+/** Frame chrome around the canvas: 5px mat padding + 1px border per side. */
+const FRAME_INSET = 2 * (5 + 1);
 /**
- * Below lg the artwork's short side never drops under this (a 320px phone's
- * full content width less the frame). The stage scrolls instead.
+ * With phone controls collapsed, scroll rather than shrink a square below this size.
  */
 const MIN_ART_PX = 266;
 
@@ -48,7 +47,7 @@ type Props = {
  * re-cut only after RESIZE_DEBOUNCE_MS so the artwork never flashes blank
  * mid-drag.
  *
- * Below lg the container also has a floor (`--art-floor`): enough height for
+ * With phone controls collapsed the container has a floor (`--art-floor`): enough height for
  * a canvas whose short side is MIN_ART_PX, or the full content width when
  * that is narrower. The stage scrolls rather than squeeze the artwork.
  */
@@ -66,9 +65,9 @@ export const Artboard = forwardRef<HTMLCanvasElement, Props>(function Artboard(
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
 
-    // Context options are fixed by the first getContext call; request the
-    // read-friendly context up front so later callers share it.
-    canvas.getContext("2d", { willReadFrequently: true });
+    // Preview canvas is write-only (never calls getImageData), so keep the
+    // default hardware-accelerated 2D context for smooth reveals and animation.
+    canvas.getContext("2d");
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -131,30 +130,14 @@ export const Artboard = forwardRef<HTMLCanvasElement, Props>(function Artboard(
     <div
       ref={containerRef}
       style={containerStyle}
-      className="flex min-h-0 w-full flex-1 items-center justify-center [container-type:size] max-lg:min-h-[var(--art-floor)]"
+      className="art-container flex min-h-0 w-full flex-1 items-center justify-center [container-type:size] max-lg:min-h-[var(--art-floor)]"
     >
-      {/*
-        `group` drives the registration ticks and mat response from a single
-        hover target. The shadow is a defined two-layer drop rather than one
-        wide diffuse blur, so the frame reads as a physical object resting on
-        the wall instead of a UI card with a glow behind it.
-      */}
-      <div
-        className={`group relative rounded-none border border-hairline-2 bg-surface-2 p-[10px] shadow-[0_2px_4px_rgba(0,0,0,0.5),0_10px_24px_rgba(0,0,0,0.45),inset_0_0_0_1px_rgba(255,255,255,0.03)] transition-colors duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)] hover:border-ink-muted hover:shadow-[0_4px_8px_rgba(0,0,0,0.5),0_16px_40px_rgba(0,0,0,0.5),inset_0_0_0_1px_rgba(255,255,255,0.05)] ${
-          visible ? "enter-panel" : "invisible"
-        }`}
-      >
-        {/*
-          Survey registration marks: four corner ticks that extend outward on
-          hover. They sit outside the mat so they never overlap the artwork,
-          and they are the frame acknowledging the pointer without moving the
-          artwork itself — the piece stays still, the instrument responds.
-        */}
+      <div className={`print-mat group relative ${visible ? "enter-panel" : "invisible"}`}>
         {REGISTRATION_CORNERS.map((corner) => (
           <span
             key={corner.key}
             aria-hidden="true"
-            className={`pointer-events-none absolute h-[7px] w-[7px] border-signal/0 transition-all duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:h-[11px] group-hover:w-[11px] group-hover:border-signal/60 ${corner.className}`}
+            className={`pointer-events-none absolute size-[9px] border-black/50 transition-all duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:h-[11px] group-hover:w-[11px] group-hover:border-black ${corner.className}`}
           />
         ))}
         <canvas
@@ -166,7 +149,7 @@ export const Artboard = forwardRef<HTMLCanvasElement, Props>(function Artboard(
           role="img"
           aria-label={ariaLabel}
           style={canvasStyle}
-          className="block max-w-none cursor-crosshair"
+          className="block max-w-none"
         />
       </div>
     </div>

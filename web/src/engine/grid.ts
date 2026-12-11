@@ -42,25 +42,29 @@ export function sampleMask(
   u: number,
   v: number,
 ): number {
-  const x = clamp(u, 0, 1) * (width - 1);
-  const y = clamp(v, 0, 1) * (height - 1);
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
-  const x1 = Math.min(x0 + 1, width - 1);
-  const y1 = Math.min(y0 + 1, height - 1);
+  const cu = u > 0 ? (u < 1 ? u : 1) : 0;
+  const cv = v > 0 ? (v < 1 ? v : 1) : 0;
+  const maxX = width - 1;
+  const maxY = height - 1;
+  const x = cu * maxX;
+  const y = cv * maxY;
+  const x0 = x | 0;
+  const y0 = y | 0;
+  const x1 = x0 < maxX ? x0 + 1 : maxX;
+  const y1 = y0 < maxY ? y0 + 1 : maxY;
   const fx = x - x0;
   const fy = y - y0;
+  const invFx = 1 - fx;
+  const invFy = 1 - fy;
 
-  const i00 = y0 * width + x0;
-  const i10 = y0 * width + x1;
-  const i01 = y1 * width + x0;
-  const i11 = y1 * width + x1;
+  const row0 = y0 * width;
+  const row1 = y1 * width;
 
   return (
-    mask[i00] * (1 - fx) * (1 - fy) +
-    mask[i10] * fx * (1 - fy) +
-    mask[i01] * (1 - fx) * fy +
-    mask[i11] * fx * fy
+    mask[row0 + x0] * invFx * invFy +
+    mask[row0 + x1] * fx * invFy +
+    mask[row1 + x0] * invFx * fy +
+    mask[row1 + x1] * fx * fy
   );
 }
 
@@ -130,6 +134,33 @@ export function cropGridToAspect(
       south: pixelYToLat(northY + (southY - northY) * v1, 0),
     },
     data,
+  };
+}
+
+export type GeoProjector = {
+  x(lng: number): number;
+  y(lat: number): number;
+  point(lng: number, lat: number): { x: number; y: number };
+};
+
+/** Precomputes Web Mercator bounds projection once for batch feature projection. */
+export function createGeoProjector(
+  bounds: GeoBounds,
+  width: number,
+  height: number,
+): GeoProjector {
+  const west = bounds.west;
+  const spanX = bounds.east - west || 1;
+  // Terrain rows are sampled uniformly in Web Mercator, not latitude.
+  const northY = latToPixelY(bounds.north, 0);
+  const spanY = latToPixelY(bounds.south, 0) - northY || 1;
+  return {
+    x: (lng) => ((lng - west) / spanX) * width,
+    y: (lat) => ((latToPixelY(lat, 0) - northY) / spanY) * height,
+    point: (lng, lat) => ({
+      x: ((lng - west) / spanX) * width,
+      y: ((latToPixelY(lat, 0) - northY) / spanY) * height,
+    }),
   };
 }
 

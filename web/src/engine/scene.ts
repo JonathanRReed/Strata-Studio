@@ -34,15 +34,6 @@ export type Scene = {
   strokes: Stroke[];
 };
 
-function mulberry32(seed: number) {
-  return function () {
-    let t = (seed += 0x6d2b79f5);
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 function strokeColor(stroke: Stroke, palette: Palette): string {
   const waterFallback = palette.water ?? palette.accent;
   switch (stroke.role) {
@@ -70,6 +61,13 @@ function hexToRgb(hex: string): [number, number, number] {
   return [r, g, b];
 }
 
+type WaterUnderlayCacheEntry = {
+  key: string;
+  canvas: HTMLCanvasElement | null;
+};
+
+const waterUnderlayCache = new WeakMap<FeatureMasks, WaterUnderlayCacheEntry>();
+
 /**
  * Draws the water mask as a colored underlay so water areas are visually
  * distinct from land in all styles — including terrain-only styles that
@@ -84,38 +82,75 @@ function drawWaterUnderlay(
 ): void {
   if (typeof document === "undefined") return; // DOM-less tests
   const { width: maskW, height: maskH, ocean, lake, river } = masks;
+  const total = maskW * maskH;
+  if (total <= 1 && ocean[0] <= 0.01 && lake[0] <= 0.01 && river[0] <= 0.01) {
+    return;
+  }
+
+  const oceanHex = palette.ocean ?? palette.water ?? palette.accent;
+  const lakeHex = palette.lake ?? palette.water ?? palette.accent;
+  const riverHex = palette.river ?? palette.water ?? palette.accent;
+  const cacheKey = `${oceanHex}|${lakeHex}|${riverHex}`;
+  const isRealDom = typeof HTMLCanvasElement !== "undefined";
+  const cached = isRealDom ? waterUnderlayCache.get(masks) : undefined;
+  if (cached && cached.key === cacheKey) {
+    if (cached.canvas) ctx.drawImage(cached.canvas, 0, 0, width, height);
+    return;
+  }
+
   const canvas = document.createElement("canvas");
   canvas.width = maskW;
   canvas.height = maskH;
   const tempCtx = canvas.getContext("2d");
   if (!tempCtx) return;
 
-  const oceanRgb = hexToRgb(palette.ocean ?? palette.water ?? palette.accent);
-  const lakeRgb = hexToRgb(palette.lake ?? palette.water ?? palette.accent);
-  const riverRgb = hexToRgb(palette.river ?? palette.water ?? palette.accent);
+  const oceanRgb = hexToRgb(oceanHex);
+  const lakeRgb = hexToRgb(lakeHex);
+  const riverRgb = hexToRgb(riverHex);
+  const oR = oceanRgb[0], oG = oceanRgb[1], oB = oceanRgb[2];
+  const lR = lakeRgb[0], lG = lakeRgb[1], lB = lakeRgb[2];
+  const rR = riverRgb[0], rG = riverRgb[1], rB = riverRgb[2];
 
   const imageData = tempCtx.createImageData(maskW, maskH);
   const data = imageData.data;
+  let hasWater = false;
 
-  for (let i = 0; i < maskW * maskH; i++) {
+  for (let i = 0; i < total; i++) {
     const ov = ocean[i];
     const lv = lake[i];
     const rv = river[i];
-    const maxVal = Math.max(ov, lv, rv);
+    const maxVal = ov >= lv ? (ov >= rv ? ov : rv) : (lv >= rv ? lv : rv);
     if (maxVal > 0.01) {
-      // Pick the dominant water type's color
-      let rgb: [number, number, number];
-      if (ov >= lv && ov >= rv) rgb = oceanRgb;
-      else if (lv >= rv) rgb = lakeRgb;
-      else rgb = riverRgb;
-      data[i * 4] = rgb[0];
-      data[i * 4 + 1] = rgb[1];
-      data[i * 4 + 2] = rgb[2];
-      data[i * 4 + 3] = Math.round(maxVal * 255);
+      hasWater = true;
+      const p = i * 4;
+      if (ov >= lv && ov >= rv) {
+        data[p] = oR;
+        data[p + 1] = oG;
+        data[p + 2] = oB;
+      } else if (lv >= rv) {
+        data[p] = lR;
+        data[p + 1] = lG;
+        data[p + 2] = lB;
+      } else {
+        data[p] = rR;
+        data[p + 1] = rG;
+        data[p + 2] = rB;
+      }
+      data[p + 3] = Math.round(maxVal * 255);
     }
   }
 
+  if (!hasWater) {
+    if (isRealDom && canvas instanceof HTMLCanvasElement) {
+      waterUnderlayCache.set(masks, { key: cacheKey, canvas: null });
+    }
+    return;
+  }
+
   tempCtx.putImageData(imageData, 0, 0);
+  if (isRealDom && canvas instanceof HTMLCanvasElement) {
+    waterUnderlayCache.set(masks, { key: cacheKey, canvas });
+  }
   ctx.drawImage(canvas, 0, 0, width, height);
 }
 
@@ -126,6 +161,10 @@ function drawWaterUnderlay(
 function waterMaskToPng(masks: FeatureMasks, palette: Palette): string {
   if (typeof document === "undefined") return ""; // DOM-less tests
   const { width: maskW, height: maskH, ocean, lake, river } = masks;
+  const total = maskW * maskH;
+  if (total <= 1 && ocean[0] <= 0.01 && lake[0] <= 0.01 && river[0] <= 0.01) {
+    return "";
+  }
   const canvas = document.createElement("canvas");
   canvas.width = maskW;
   canvas.height = maskH;
@@ -140,11 +179,11 @@ function waterMaskToPng(masks: FeatureMasks, palette: Palette): string {
   const data = imageData.data;
   let hasWater = false;
 
-  for (let i = 0; i < maskW * maskH; i++) {
+  for (let i = 0; i < total; i++) {
     const ov = ocean[i];
     const lv = lake[i];
     const rv = river[i];
-    const maxVal = Math.max(ov, lv, rv);
+    const maxVal = ov >= lv ? (ov >= rv ? ov : rv) : (lv >= rv ? lv : rv);
     if (maxVal > 0.01) {
       hasWater = true;
       let rgb: [number, number, number];
@@ -725,6 +764,24 @@ export function boxIsOccluded(
   return covered >= 3;
 }
 
+function maskHasWaterInBand(
+  masks: FeatureMasks | undefined,
+  top: number,
+  bottom: number,
+  height: number,
+): boolean {
+  if (!masks || masks.width < 2 || masks.height < 2) return false;
+  const y0 = Math.max(0, Math.floor((top / height) * masks.height));
+  const y1 = Math.min(masks.height - 1, Math.ceil((bottom / height) * masks.height));
+  const start = y0 * masks.width;
+  const end = (y1 + 1) * masks.width;
+  const { ocean, lake, river } = masks;
+  for (let i = start; i < end; i++) {
+    if (ocean[i] > 0.01 || lake[i] > 0.01 || river[i] > 0.01) return true;
+  }
+  return false;
+}
+
 /** One halo per lockup line, with the colour it knocks back to (canvas and SVG share this). */
 function posterHalos(
   C: PosterComposition,
@@ -735,10 +792,22 @@ function posterHalos(
   rotation: number,
   occlusion: OcclusionShape[] = [],
 ): PosterHalo[] {
+  const firstTitle = C.titleLines[0];
+  const lastTitle = C.titleLines[C.titleLines.length - 1];
+  const bandTop = firstTitle ? firstTitle.baseline - firstTitle.fontSize * 0.8 : 0;
+  const bandBottom = C.meta
+    ? C.meta.baseline + C.meta.fontSize * 0.25
+    : lastTitle
+      ? lastTitle.baseline + lastTitle.fontSize * 0.25
+      : height;
+  const checkWater = rotation === 0 && maskHasWaterInBand(masks, bandTop, bandBottom, height);
+  const bandOcclusion = checkWater
+    ? occlusion.filter((shape) => shape.maxY >= bandTop && shape.minY <= bandBottom)
+    : [];
   // Beneath a glyph: paper where the style has painted over the water there,
   // otherwise the water as the map has it.
   const waterUnder = (box: { left: number; top: number; right: number; bottom: number }) =>
-    boxIsOccluded(occlusion, box) ? null : haloWaterColor(masks, palette, box, width, height, rotation);
+    boxIsOccluded(bandOcclusion, box) ? null : haloWaterColor(masks, palette, box, width, height, rotation);
   const halos: PosterHalo[] = C.titleLines.map((line) => ({
     text: line.text,
     baseline: line.baseline,
@@ -748,9 +817,11 @@ function posterHalos(
     lineWidth: line.fontSize * POSTER_TITLE_HALO_EM,
     family: POSTER_TITLE_FAMILY,
     weight: POSTER_TITLE_FONT_WEIGHT,
-    runs: haloRuns(line.text, C.cx, line.baseline, line.fontSize, line.tracking, glyphWidthEm, (box) =>
-      underScrim(waterUnder(box), C, line.baseline - line.fontSize * 0.35),
-    ),
+    runs: checkWater
+      ? haloRuns(line.text, C.cx, line.baseline, line.fontSize, line.tracking, glyphWidthEm, (box) =>
+          underScrim(waterUnder(box), C, line.baseline - line.fontSize * 0.35),
+        )
+      : [{ text: line.text, water: null }],
   }));
   if (C.meta) {
     halos.push({
@@ -761,9 +832,11 @@ function posterHalos(
       fontSize: C.meta.fontSize,
       lineWidth: C.meta.fontSize * POSTER_META_HALO_EM,
       family: POSTER_META_FAMILY,
-      runs: haloRuns(C.meta.text, C.cx, C.meta.baseline, C.meta.fontSize, C.meta.tracking, () => 0.6, (box) =>
-        underScrim(waterUnder(box), C, C.meta!.baseline - C.meta!.fontSize * 0.35),
-      ),
+      runs: checkWater
+        ? haloRuns(C.meta.text, C.cx, C.meta.baseline, C.meta.fontSize, C.meta.tracking, () => 0.6, (box) =>
+            underScrim(waterUnder(box), C, C.meta!.baseline - C.meta!.fontSize * 0.35),
+          )
+        : [{ text: C.meta.text, water: null }],
     });
   }
   return halos;
@@ -935,6 +1008,177 @@ function drawColophon(
   ctx.globalAlpha = 1;
 }
 
+function drawStrokesSlice(
+  ctx: CanvasRenderingContext2D,
+  strokes: Stroke[],
+  startIndex: number,
+  endIndex: number,
+  params: StyleParams,
+  palette: Palette,
+  renderScale: number,
+  transparent: boolean,
+): void {
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+
+  let lastAlpha = -1;
+  let lastShadowBlur = -1;
+  let lastShadowColor = "";
+  let lastStrokeStyle = "";
+  let lastFillStyle = "";
+  let lastLineWidth = -1;
+  const defaultLineWidth = params.lineWidth;
+
+  for (let s = startIndex; s < endIndex; s++) {
+    const stroke = strokes[s];
+    const pts = stroke.points;
+    const len = pts.length;
+    if (len === 0) continue;
+    // Background-role strokes are occlusion shapes (they hide strokes behind
+    // them). On a transparent export, painting them in the palette background
+    // would leave opaque blobs — erase to transparency instead.
+    const erase = transparent && stroke.role === "background";
+    const opacity = stroke.opacity ?? 1;
+    const color = strokeColor(stroke, palette);
+    const strokeW = stroke.width ?? defaultLineWidth;
+
+    // Glow strokes get a two-pass treatment: a wide soft halo (large
+    // shadowBlur, reduced alpha) lays down the bloom, then the crisp stroke
+    // paints on top at full alpha. This reads as luminous emission rather
+    // than a flat shadow ring, and the halo's lower alpha prevents it from
+    // washing out adjacent strokes.
+    if (stroke.glow && !erase) {
+      if (lastShadowColor !== color) {
+        ctx.shadowColor = color;
+        lastShadowColor = color;
+      }
+      const haloBlur = 14 * renderScale;
+      if (lastShadowBlur !== haloBlur) {
+        ctx.shadowBlur = haloBlur;
+        lastShadowBlur = haloBlur;
+      }
+      const haloAlpha = opacity * 0.45;
+      if (lastAlpha !== haloAlpha) {
+        ctx.globalAlpha = haloAlpha;
+        lastAlpha = haloAlpha;
+      }
+      if (lastStrokeStyle !== color) {
+        ctx.strokeStyle = color;
+        lastStrokeStyle = color;
+      }
+      const haloW = strokeW * 1.4;
+      if (lastLineWidth !== haloW) {
+        ctx.lineWidth = haloW;
+        lastLineWidth = haloW;
+      }
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < len; i++) {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
+      if (stroke.closed) ctx.closePath();
+      ctx.stroke();
+      // Reset for the crisp pass.
+      const crispBlur = 5 * renderScale;
+      ctx.shadowBlur = crispBlur;
+      lastShadowBlur = crispBlur;
+      ctx.globalAlpha = opacity;
+      lastAlpha = opacity;
+      ctx.lineWidth = strokeW;
+      lastLineWidth = strokeW;
+    } else {
+      if (lastAlpha !== opacity) {
+        ctx.globalAlpha = opacity;
+        lastAlpha = opacity;
+      }
+      const targetBlur = stroke.glow ? 5 * renderScale : 0;
+      if (lastShadowBlur !== targetBlur) {
+        ctx.shadowBlur = targetBlur;
+        lastShadowBlur = targetBlur;
+      }
+    }
+
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < len; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+    if (stroke.closed) ctx.closePath();
+
+    if (erase) ctx.globalCompositeOperation = "destination-out";
+    if (stroke.fill) {
+      if (lastFillStyle !== color) {
+        ctx.fillStyle = color;
+        lastFillStyle = color;
+      }
+      ctx.fill();
+    } else {
+      if (lastStrokeStyle !== color) {
+        ctx.strokeStyle = color;
+        lastStrokeStyle = color;
+      }
+      if (lastLineWidth !== strokeW) {
+        ctx.lineWidth = strokeW;
+        lastLineWidth = strokeW;
+      }
+      ctx.stroke();
+    }
+    if (erase) ctx.globalCompositeOperation = "source-over";
+  }
+  ctx.shadowBlur = 0;
+  ctx.globalAlpha = 1;
+}
+
+function drawSceneOverlay(
+  ctx: CanvasRenderingContext2D,
+  scene: Scene,
+  params: StyleParams,
+  palette: Palette,
+  width: number,
+  height: number,
+  renderScale: number,
+  transparent: boolean,
+  masks: FeatureMasks | undefined,
+  colophon: ColophonLayout | null,
+): void {
+  if (params.label) {
+    if (params.labelStyle === "poster") {
+      const canHaveWaterHalo = !!masks && params.rotation === 0 && masks.width >= 2 && masks.height >= 2;
+      drawPosterTitleBlock(
+        ctx,
+        params.label,
+        palette,
+        width,
+        height,
+        masks,
+        transparent,
+        params.rotation,
+        canHaveWaterHalo ? occlusionShapes(scene) : [],
+      );
+    } else {
+      const fitted = fitLabelText(
+        params.label,
+        Math.max(12, Math.round(width / 36)),
+        0,
+        Math.max(1, width - 32),
+      );
+      ctx.font = `${fitted.fontSize}px sans-serif`;
+      ctx.fillStyle = palette.foreground;
+      ctx.globalAlpha = 0.6;
+      ctx.textAlign = "left";
+      ctx.fillText(params.label, 16, (colophon?.bandTop ?? height) - 16);
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  if (params.grain > 0) {
+    applyGrain(ctx, params, width, height, renderScale, transparent);
+  }
+
+  // After the grain, so the credits' checked contrast is what is delivered.
+  if (colophon) drawColophon(ctx, colophon, palette, width);
+}
+
 /**
  * Renders a scene onto a canvas of any pixel size. The scene is ALWAYS
  * generated in logical coordinates (`width`×`height`, preview-sized); the
@@ -993,93 +1237,208 @@ export function renderSceneCanvas(
     drawWaterUnderlay(ctx, masks, palette, width, height);
   }
 
-  ctx.lineJoin = "round";
-  ctx.lineCap = "round";
-
-  for (const stroke of scene.strokes) {
-    if (stroke.points.length === 0) continue;
-    // Background-role strokes are occlusion shapes (they hide strokes behind
-    // them). On a transparent export, painting them in the palette background
-    // would leave opaque blobs — erase to transparency instead.
-    const erase = transparent && stroke.role === "background";
-    ctx.globalAlpha = stroke.opacity ?? 1;
-    const color = strokeColor(stroke, palette);
-
-    // Glow strokes get a two-pass treatment: a wide soft halo (large
-    // shadowBlur, reduced alpha) lays down the bloom, then the crisp stroke
-    // paints on top at full alpha. This reads as luminous emission rather
-    // than a flat shadow ring, and the halo's lower alpha prevents it from
-    // washing out adjacent strokes.
-    if (stroke.glow && !erase) {
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 14 * renderScale;
-      ctx.globalAlpha = (stroke.opacity ?? 1) * 0.45;
-      ctx.strokeStyle = color;
-      ctx.lineWidth = (stroke.width ?? params.lineWidth) * 1.4;
-      ctx.beginPath();
-      ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
-      for (let i = 1; i < stroke.points.length; i++) {
-        ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
-      }
-      if (stroke.closed) ctx.closePath();
-      ctx.stroke();
-      // Reset for the crisp pass.
-      ctx.shadowBlur = 5 * renderScale;
-      ctx.globalAlpha = stroke.opacity ?? 1;
-      ctx.lineWidth = stroke.width ?? params.lineWidth;
-    } else {
-      ctx.shadowBlur = stroke.glow ? 5 * renderScale : 0;
-    }
-
-    ctx.beginPath();
-    ctx.moveTo(stroke.points[0].x, stroke.points[0].y);
-    for (let i = 1; i < stroke.points.length; i++) {
-      ctx.lineTo(stroke.points[i].x, stroke.points[i].y);
-    }
-    if (stroke.closed) ctx.closePath();
-
-    if (erase) ctx.globalCompositeOperation = "destination-out";
-    if (stroke.fill) {
-      ctx.fillStyle = color;
-      ctx.fill();
-    } else {
-      ctx.strokeStyle = color;
-      ctx.lineWidth = stroke.width ?? params.lineWidth;
-      ctx.stroke();
-    }
-    if (erase) ctx.globalCompositeOperation = "source-over";
-  }
-  ctx.shadowBlur = 0;
-  ctx.globalAlpha = 1;
+  drawStrokesSlice(ctx, scene.strokes, 0, scene.strokes.length, params, palette, renderScale, transparent);
   ctx.restore(); // undo rotation; label stays unrotated
 
-  if (params.label) {
-    if (params.labelStyle === "poster") {
-      drawPosterTitleBlock(ctx, params.label, palette, width, height, masks, transparent, params.rotation, occlusionShapes(scene));
-    } else {
-      const fitted = fitLabelText(
-        params.label,
-        Math.max(12, Math.round(width / 36)),
-        0,
-        Math.max(1, width - 32),
+  drawSceneOverlay(ctx, scene, params, palette, width, height, renderScale, transparent, masks, colophon);
+
+  ctx.restore();
+}
+
+/**
+ * Incremental renderer for progressive stroke-by-stroke reveals. Completed
+ * strokes are rasterized once onto a backing canvas instead of redrawing the
+ * entire prefix on every animation frame, turning O(N²) reveal frames into O(1).
+ */
+export function createIncrementalRevealRenderer(
+  scene: Scene,
+  params: StyleParams,
+  palette: Palette,
+  width: number,
+  height: number,
+  masks?: FeatureMasks,
+): (ctx: CanvasRenderingContext2D, completedCount: number, partialStrokes: Stroke[]) => void {
+  const colophon = masks?.meta?.colophon
+    ? composeColophon(masks.meta.colophon, width, height)
+    : null;
+  let backing: HTMLCanvasElement | null = null;
+  let backingCtx: CanvasRenderingContext2D | null = null;
+  let backingW = 0;
+  let backingH = 0;
+  let drawnCompleted = 0;
+
+  const initBacking = (w: number, h: number): boolean => {
+    if (typeof document === "undefined") return false;
+    if (!backing) backing = document.createElement("canvas");
+    backing.width = w;
+    backing.height = h;
+    backingCtx = backing.getContext("2d");
+    if (!backingCtx) return false;
+    backingW = w;
+    backingH = h;
+    drawnCompleted = 0;
+
+    const scaleX = w / width;
+    const scaleY = h / height;
+    backingCtx.setTransform(1, 0, 0, 1, 0, 0);
+    backingCtx.scale(scaleX, scaleY);
+    backingCtx.fillStyle = palette.background;
+    backingCtx.fillRect(0, 0, width, height);
+    if (colophon) {
+      backingCtx.beginPath();
+      backingCtx.rect(0, 0, width, colophon.bandTop);
+      backingCtx.clip();
+    }
+    if (params.rotation !== 0) {
+      backingCtx.translate(width / 2, height / 2);
+      backingCtx.rotate((params.rotation * Math.PI) / 180);
+      backingCtx.translate(-width / 2, -height / 2);
+    }
+    if (masks) {
+      drawWaterUnderlay(backingCtx, masks, palette, width, height);
+    }
+    return true;
+  };
+
+  return (ctx, completedCount, partialStrokes) => {
+    const cw = ctx.canvas.width;
+    const ch = ctx.canvas.height;
+    const scaleX = cw / width;
+    const scaleY = ch / height;
+    const renderScale = (scaleX + scaleY) / 2;
+
+    if (!backingCtx || backingW !== cw || backingH !== ch || completedCount < drawnCompleted) {
+      if (!initBacking(cw, ch)) {
+        const partialScene: Scene = {
+          strokes: [...scene.strokes.slice(0, completedCount), ...partialStrokes],
+        };
+        renderSceneCanvas(ctx, partialScene, params, palette, width, height, false, masks);
+        return;
+      }
+    }
+
+    if (completedCount > drawnCompleted && backingCtx) {
+      drawStrokesSlice(
+        backingCtx,
+        scene.strokes,
+        drawnCompleted,
+        completedCount,
+        params,
+        palette,
+        renderScale,
+        false,
       );
-      ctx.font = `${fitted.fontSize}px sans-serif`;
-      ctx.fillStyle = palette.foreground;
-      ctx.globalAlpha = 0.6;
-      ctx.textAlign = "left";
-      ctx.fillText(params.label, 16, (colophon?.bandTop ?? height) - 16);
-      ctx.globalAlpha = 1;
+      drawnCompleted = completedCount;
+    }
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(backing!, 0, 0);
+    ctx.scale(scaleX, scaleY);
+
+    if (partialStrokes.length > 0) {
+      ctx.save();
+      if (colophon) {
+        ctx.beginPath();
+        ctx.rect(0, 0, width, colophon.bandTop);
+        ctx.clip();
+      }
+      if (params.rotation !== 0) {
+        ctx.translate(width / 2, height / 2);
+        ctx.rotate((params.rotation * Math.PI) / 180);
+        ctx.translate(-width / 2, -height / 2);
+      }
+      drawStrokesSlice(ctx, partialStrokes, 0, partialStrokes.length, params, palette, renderScale, false);
+      ctx.restore();
+    }
+
+    drawSceneOverlay(
+      ctx,
+      scene,
+      params,
+      palette,
+      width,
+      height,
+      renderScale,
+      false,
+      masks,
+      colophon,
+    );
+    ctx.restore();
+  };
+}
+
+type GrainTileEntry = {
+  canvas: HTMLCanvasElement;
+  data: Uint8ClampedArray;
+  deviceTile: number;
+};
+
+const GRAIN_CACHE_CAP = 8;
+const grainTileCache = new Map<string, GrainTileEntry>();
+
+function getOrCreateGrainTile(
+  seed: string,
+  grain: number,
+  deviceTile: number,
+): GrainTileEntry | null {
+  const isRealDom = typeof HTMLCanvasElement !== "undefined";
+  const key = `${seed}|${grain}|${deviceTile}`;
+  if (isRealDom) {
+    const cached = grainTileCache.get(key);
+    if (cached) {
+      grainTileCache.delete(key);
+      grainTileCache.set(key, cached);
+      return cached;
     }
   }
 
-  if (params.grain > 0) {
-    applyGrain(ctx, params, width, height, renderScale, transparent);
+  const noiseCanvas = document.createElement("canvas");
+  noiseCanvas.width = deviceTile;
+  noiseCanvas.height = deviceTile;
+  const noiseCtx = noiseCanvas.getContext("2d");
+  if (!noiseCtx) return null;
+  const imageData = noiseCtx.createImageData(deviceTile, deviceTile);
+  const data = imageData.data;
+
+  // Inline mulberry32 for hot per-pixel noise loop.
+  let state = hashSeed(seed + ":grain");
+  const alpha = Math.round(Math.min(100, grain * 75));
+  const inv2p32 = 1 / 4294967296;
+
+  // Two-octave noise: a coarse base + a fine high-frequency layer, so the
+  // grain has texture rather than being uniform static. The fine layer is
+  // weighted lower so it reads as sparkle, not interference.
+  for (let i = 0; i < data.length; i += 4) {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    const r1 = ((t ^ (t >>> 14)) >>> 0) * inv2p32;
+
+    state = (state + 0x6d2b79f5) | 0;
+    t = Math.imul(state ^ (state >>> 15), state | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    const r2 = ((t ^ (t >>> 14)) >>> 0) * inv2p32;
+
+    const n = (r1 - 0.5) * grain * 50 + (r2 - 0.5) * grain * 30 * 0.4;
+    const v = 128 + n;
+    data[i] = data[i + 1] = data[i + 2] = v < 0 ? 0 : v > 255 ? 255 : v;
+    // Alpha tapers with grain intensity; the soft cap keeps it from
+    // overwhelming the artwork at high settings.
+    data[i + 3] = alpha;
   }
 
-  // After the grain, so the credits' checked contrast is what is delivered.
-  if (colophon) drawColophon(ctx, colophon, palette, width);
-
-  ctx.restore();
+  noiseCtx.putImageData(imageData, 0, 0);
+  const entry: GrainTileEntry = { canvas: noiseCanvas, data, deviceTile };
+  if (isRealDom && noiseCanvas instanceof HTMLCanvasElement) {
+    grainTileCache.set(key, entry);
+    while (grainTileCache.size > GRAIN_CACHE_CAP) {
+      const oldest = grainTileCache.keys().next().value;
+      if (oldest !== undefined) grainTileCache.delete(oldest);
+      else break;
+    }
+  }
+  return entry;
 }
 
 function applyGrain(
@@ -1090,47 +1449,47 @@ function applyGrain(
   scale = 1,
   transparent = false,
 ): void {
-  const rng = mulberry32(hashSeed(params.seed + ":grain"));
   // Tile layout stays in logical pixels (same tiling as the preview), but the
   // noise is generated at device resolution so exports get per-pixel grain
   // instead of an upscaled, blurry tile. A smaller tile (96 vs 128) gives
   // finer, more film-like grain rather than coarse digital noise.
   const tileSize = 96;
   const deviceTile = Math.max(1, Math.round(tileSize * scale));
-  const noiseCanvas = document.createElement("canvas");
-  noiseCanvas.width = deviceTile;
-  noiseCanvas.height = deviceTile;
-  const noiseCtx = noiseCanvas.getContext("2d");
-  if (!noiseCtx) return;
-  const imageData = noiseCtx.createImageData(deviceTile, deviceTile);
-  const data = imageData.data;
-  // Two-octave noise: a coarse base + a fine high-frequency layer, so the
-  // grain has texture rather than being uniform static. The fine layer is
-  // weighted lower so it reads as sparkle, not interference.
-  for (let i = 0; i < data.length; i += 4) {
-    const coarse = (rng() - 0.5) * params.grain * 50;
-    const fine = (rng() - 0.5) * params.grain * 30;
-    const n = coarse + fine * 0.4;
-    data[i] = data[i + 1] = data[i + 2] = Math.max(0, Math.min(255, 128 + n));
-    // Alpha tapers with grain intensity; the soft cap keeps it from
-    // overwhelming the artwork at high settings.
-    data[i + 3] = Math.round(Math.min(100, params.grain * 75));
-  }
+  const tile = getOrCreateGrainTile(params.seed, params.grain, deviceTile);
+  if (!tile) return;
+
   if (transparent) {
     const pixels = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height);
-    applyAlphaPreservingGrain(pixels.data, ctx.canvas.width, data, deviceTile,
-      ctx.canvas.width / width, ctx.canvas.height / height);
+    applyAlphaPreservingGrain(
+      pixels.data,
+      ctx.canvas.width,
+      tile.data,
+      deviceTile,
+      ctx.canvas.width / width,
+      ctx.canvas.height / height,
+    );
     ctx.putImageData(pixels, 0, 0);
     return;
   }
-  noiseCtx.putImageData(imageData, 0, 0);
+
   const prev = ctx.globalCompositeOperation;
   // "soft-light" is gentler than "overlay" — it reads as photographic grain
   // rather than a contrast filter, preserving midtones better.
   ctx.globalCompositeOperation = "soft-light";
+  if (typeof ctx.createPattern === "function" && typeof DOMMatrix === "function") {
+    const pattern = ctx.createPattern(tile.canvas, "repeat");
+    if (pattern && typeof pattern.setTransform === "function") {
+      const ratio = tileSize / deviceTile;
+      pattern.setTransform(new DOMMatrix().scale(ratio, ratio));
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, width, height);
+      ctx.globalCompositeOperation = prev;
+      return;
+    }
+  }
   for (let y = 0; y < height; y += tileSize) {
     for (let x = 0; x < width; x += tileSize) {
-      ctx.drawImage(noiseCanvas, x, y, tileSize, tileSize);
+      ctx.drawImage(tile.canvas, x, y, tileSize, tileSize);
     }
   }
   ctx.globalCompositeOperation = prev;
@@ -1390,8 +1749,18 @@ export function sceneToSvg(
     0,
     Math.max(1, width - 32),
   );
+  const canHaveWaterHalo = !!masks && params.rotation === 0 && masks.width >= 2 && masks.height >= 2;
   const poster = params.label && params.labelStyle === "poster"
-    ? posterTitleSvg(params.label, palette, width, height, masks, transparent, params.rotation, occlusionShapes(scene))
+    ? posterTitleSvg(
+        params.label,
+        palette,
+        width,
+        height,
+        masks,
+        transparent,
+        params.rotation,
+        canHaveWaterHalo ? occlusionShapes(scene) : [],
+      )
     : null;
   if (poster?.artMask) defs.push(poster.artMask);
   if (poster?.scrimMask) defs.push(poster.scrimMask);

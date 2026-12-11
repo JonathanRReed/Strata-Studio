@@ -11,7 +11,8 @@ import { getStyle } from "../studios/registry.ts";
 import { bboxAreaKm2, isBboxSmallEnough } from "../data/osmOverpass.ts";
 import { CURATED_PLACES, surprisePlace, type CuratedPlace } from "../data/places.ts";
 import type { ControlsPanelProps } from "./ControlsPanel.tsx";
-import { primaryButtonClass, secondaryButtonClass } from "./controls/primitives.tsx";
+import { Icon } from "./Icon.tsx";
+import { secondaryButtonClass } from "./controls/primitives.tsx";
 import {
   AnimationSection,
   CompositionSection,
@@ -26,12 +27,12 @@ import {
 import { buildControlSet } from "./controls/controlSet.ts";
 
 type SheetSnap = "collapsed" | "half" | "full";
-type SheetTab = "place" | "style" | "export";
+type SheetTab = "place" | "style" | "adjust";
 
 const TABS: { id: SheetTab; label: string }[] = [
   { id: "place", label: "Place" },
   { id: "style", label: "Style" },
-  { id: "export", label: "Export" },
+  { id: "adjust", label: "Adjust" },
 ];
 
 /** Fast-flick threshold (px/ms) that skips the nearest snap in the flick direction. */
@@ -65,41 +66,21 @@ type Props = ControlsPanelProps & {
   onSelectPlace: (place: CuratedPlace) => void;
   /** Opens the fullscreen map viewfinder overlay (search + places live there too). */
   onOpenMap: (opener?: HTMLElement) => void;
-  onCopyUrl: () => void;
-  copiedUrl: boolean;
   /** While the map overlay is open it owns the Escape key. */
   mapExpanded: boolean;
-  /** Opens the variations overlay (STYLE tab); disabled until terrain exists. */
-  onOpenVariations: () => void;
-  variationsReady: boolean;
-  /** Native share (EXPORT tab); the button is hidden where unsupported. */
-  onShare: () => void;
-  shareSupported: boolean;
   /** Incremented by the orientation CTA to open and focus the Style tab. */
   customizeRequest: number;
   /** Lets the stage become inert while the full-height sheet is modal. */
   onModalStateChange: (modal: boolean) => void;
 };
 
-/**
- * Mobile bottom sheet (below lg): the artwork owns the screen; controls live
- * here in three tabs — PLACE / STYLE / EXPORT — with three snap states:
- * collapsed (grab handle + tab bar + sticky Generate, ≈130px), half (45svh,
- * artwork still visible), full (90svh, deep parameter work, dialog + backdrop).
- * Renders the same section components as the desktop ControlsPanel rail.
- */
 export function MobileSheet({
   params,
   styleId,
   onChange,
   onStyleChange,
   onApplyPreset,
-  onGenerate,
-  onOpenExport,
   onFetchFeatures,
-  isLoading,
-  isExporting,
-  isExportingAnimation,
   isFeatureLoading,
   featureInfo,
   featureError,
@@ -117,13 +98,7 @@ export function MobileSheet({
   activePlaceId,
   onSelectPlace,
   onOpenMap,
-  onCopyUrl,
-  copiedUrl,
   mapExpanded,
-  onOpenVariations,
-  variationsReady,
-  onShare,
-  shareSupported,
   customizeRequest,
   onModalStateChange,
 }: Props) {
@@ -331,7 +306,8 @@ export function MobileSheet({
         role={isFull ? "dialog" : undefined}
         aria-modal={isFull || undefined}
         aria-label="Artwork controls"
-        className="fixed inset-x-0 bottom-0 z-30 flex h-[90svh] flex-col rounded-t-md border-t border-hairline bg-surface shadow-[0_-12px_48px_rgba(0,0,0,0.55)] transition-transform duration-300 ease-out will-change-transform motion-reduce:transition-none"
+        data-snap={snap}
+        className="mobile-sheet fixed inset-x-0 bottom-0 z-30 flex h-[90svh] flex-col border-t border-hairline bg-surface transition-transform duration-300 ease-out will-change-transform motion-reduce:transition-none"
         style={{
           transform,
           ...(dragY !== null ? { transitionProperty: "none" } : {}),
@@ -368,32 +344,23 @@ export function MobileSheet({
                 tabIndex={tab === t.id ? 0 : -1}
                 onKeyDown={onTabKeyDown}
                 onClick={() => selectTab(t.id)}
-                className={`instrument-label flex h-11 items-center justify-center border-b-2 press ${
+                className={`flex h-11 items-center justify-center gap-2 border-b-2 font-medium press ${
                   tab === t.id
                     ? "border-signal bg-surface-2 text-ink"
                     : "border-transparent text-ink-muted hover:text-ink"
                 }`}
               >
+                <Icon name={t.id === "place" ? "pin" : t.id === "style" ? "style" : "tune"} size={16} />
                 {t.label}
               </button>
             ))}
-          </div>
-          <div className="px-4 py-2">
-            <button
-              type="button"
-              onClick={onGenerate}
-              disabled={isLoading || isExporting || isExportingAnimation}
-              aria-busy={isLoading}
-              className={primaryButtonClass}
-            >
-              {isLoading ? <span className="status-live">Regenerating…</span> : "Regenerate now"}
-            </button>
           </div>
           <div aria-hidden="true" className="h-[env(safe-area-inset-bottom,0px)]" />
         </div>
 
         {/* Scrollable tab panels (inert while collapsed — offscreen). */}
         <div
+          key={tab}
           id="mobile-sheet-body"
           inert={snap === "collapsed" ? true : undefined}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 pb-10"
@@ -456,26 +423,35 @@ export function MobileSheet({
               className="pt-3"
             >
               <StudioSwitcher className="mb-1" studio={studio} onStyleChange={onStyleChange} />
-              <button
-                type="button"
-                onClick={onOpenVariations}
-                disabled={!variationsReady}
-                className={`${secondaryButtonClass} mt-3 w-full`}
-              >
-                Variations · 4 fresh seeds
-              </button>
               <StyleSection
                 studio={studio}
                 styleId={styleId}
                 palette={params.palette}
+                selectedPalette={allPalettes[params.palette]}
+                onPaletteChange={(palette) => update({ palette })}
                 onStyleChange={onStyleChange}
                 terrainGrid={terrainGrid}
+                deferThumbnails={snap === "collapsed"}
               />
               <PresetsSection
                 studio={studio}
                 onApplyPreset={onApplyPreset}
                 terrainGrid={terrainGrid}
+                deferThumbnails={snap === "collapsed"}
               />
+              <SeedPaletteSection
+                params={params}
+                update={update}
+                allPalettes={allPalettes}
+                allPaletteNames={allPaletteNames}
+                onSavePalette={onSavePalette}
+                onDeletePalette={onDeletePalette}
+              />
+            </div>
+          )}
+          {tab === "adjust" && (
+            <div role="tabpanel" id="sheet-panel-adjust" aria-labelledby="sheet-tab-adjust">
+              <CompositionSection params={params} controls={controls} update={update} defaultOpen />
               <TerrainSection params={params} controls={controls} update={update} />
               <FeaturesSection
                 params={params}
@@ -494,40 +470,6 @@ export function MobileSheet({
                 isAnimating={isAnimating}
                 onToggleAnimation={onToggleAnimation}
               />
-              <CompositionSection params={params} controls={controls} update={update} />
-              <SeedPaletteSection
-                params={params}
-                update={update}
-                allPalettes={allPalettes}
-                allPaletteNames={allPaletteNames}
-                onSavePalette={onSavePalette}
-                onDeletePalette={onDeletePalette}
-              />
-            </div>
-          )}
-
-          {tab === "export" && (
-            <div
-              role="tabpanel"
-              id="sheet-panel-export"
-              aria-labelledby="sheet-tab-export"
-              className="flex flex-col gap-3 pt-3"
-            >
-              <button type="button" onClick={onOpenExport} className={secondaryButtonClass}>
-                Export… PNG · SVG · animation
-              </button>
-              {shareSupported && (
-                <button type="button" onClick={onShare} className={secondaryButtonClass}>
-                  Share…
-                </button>
-              )}
-              <button type="button" onClick={onCopyUrl} className={secondaryButtonClass}>
-                {copiedUrl ? "Link copied" : "Copy share link"}
-              </button>
-              <p className="text-[12px] leading-snug text-ink-faint">
-                Exports are WYSIWYG: the console renders the exact artwork above at print
-                and screen sizes. The share link restores this place, style and seed.
-              </p>
             </div>
           )}
         </div>

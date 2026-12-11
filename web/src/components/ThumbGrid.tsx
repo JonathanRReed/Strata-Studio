@@ -1,6 +1,7 @@
-import { useEffect, useRef } from "react";
+import { Icon } from "./Icon.tsx";
+import { memo, useEffect, useRef } from "react";
 import { renderThumbnail, THUMBNAIL_SIZE, thumbnailKey } from "../app/thumbnails.ts";
-import type { ElevationGrid, StyleParams } from "../engine/types.ts";
+import type { ElevationGrid, Palette, StyleParams } from "../engine/types.ts";
 
 /** One selectable thumbnail: a style or a preset resolved to full params. */
 export type ThumbGridItem = {
@@ -16,8 +17,11 @@ type Props = {
   onSelect: (id: string) => void;
   /** Re-render thumbnails from the user's real terrain instead of the sample. */
   grid?: ElevationGrid;
+  palette?: Palette;
   /** Number of grid columns; the consumer owns the surrounding layout. */
   columns?: number;
+  /** Skip offscreen canvas rendering while the host surface is hidden/collapsed. */
+  defer?: boolean;
 };
 
 /*
@@ -33,7 +37,7 @@ let pumpScheduled = false;
 
 function scheduleIdle(run: () => void): void {
   if (typeof requestIdleCallback === "function") {
-    requestIdleCallback(run, { timeout: 300 });
+    requestIdleCallback(run, { timeout: 1500 });
   } else {
     setTimeout(run, 16);
   }
@@ -61,14 +65,18 @@ function enqueueThumbnailJob(job: IdleJob): () => void {
   };
 }
 
-function Thumb({
+const Thumb = memo(function Thumb({
   styleId,
   params,
   grid,
+  palette,
+  defer,
 }: {
   styleId: string;
   params: StyleParams;
   grid?: ElevationGrid;
+  palette?: Palette;
+  defer?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   // Content key: params object identity may change every parent render;
@@ -76,8 +84,9 @@ function Thumb({
   const key = thumbnailKey(styleId, params);
 
   useEffect(() => {
+    if (defer) return;
     return enqueueThumbnailJob(() => {
-      const source = renderThumbnail(styleId, params, THUMBNAIL_SIZE, grid);
+      const source = renderThumbnail(styleId, params, THUMBNAIL_SIZE, grid, palette);
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
       if (!source || !canvas || !ctx) return;
@@ -86,29 +95,31 @@ function Thumb({
     });
     // styleId and params are folded into `key`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, grid]);
+  }, [key, grid, palette, defer]);
 
   return (
     <canvas
       ref={canvasRef}
       width={THUMBNAIL_SIZE}
       height={THUMBNAIL_SIZE}
-      className="block aspect-square w-full bg-ground"
+      className="block h-full w-full bg-ground object-cover"
       aria-hidden="true"
     />
   );
-}
+});
 
-export function ThumbGrid({
+export const ThumbGrid = memo(function ThumbGrid({
   items,
   selectedId,
   onSelect,
   grid,
+  palette,
   columns = 3,
+  defer = false,
 }: Props) {
   return (
     <div
-      className="grid gap-2"
+      className="thumb-grid grid gap-2"
       style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
     >
       {items.map((item) => {
@@ -120,18 +131,13 @@ export function ThumbGrid({
             onClick={() => onSelect(item.id)}
             aria-pressed={isSelected}
             title={item.label}
-            className={`press press-tile flex min-h-11 w-full flex-col gap-1.5 rounded-sm border p-1.5 text-left ${
-              isSelected
-                ? "border-signal bg-surface-2"
-                : "border-hairline bg-surface hover:border-hairline-2 hover:bg-surface-2"
-            }`}
+            className="thumb press press-tile"
           >
-            <Thumb styleId={item.styleId} params={item.params} grid={grid} />
-            <span
-              className={`instrument-label block truncate ${
-                isSelected ? "text-ink" : "text-ink-muted"
-              }`}
-            >
+            <span className="relative block aspect-[1.65] overflow-hidden rounded">
+              <Thumb styleId={item.styleId} params={item.params} grid={grid} palette={palette} defer={defer} />
+              {isSelected && <span className="absolute right-1 top-1 grid size-4 place-items-center rounded-full bg-signal text-ground"><Icon name="check" size={12} /></span>}
+            </span>
+            <span className="block px-0.5 py-1.5">
               {item.label}
             </span>
           </button>
@@ -139,4 +145,4 @@ export function ThumbGrid({
       })}
     </div>
   );
-}
+});
