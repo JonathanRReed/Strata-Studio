@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from "react";
 import { ControlsPanel } from "./components/ControlsPanel.tsx";
 import { MobileSheet } from "./components/MobileSheet.tsx";
+import { OrientationCard } from "./components/OrientationCard.tsx";
+import { Icon } from "./components/Icon.tsx";
+import { primaryButtonClass } from "./components/controls/primitives.tsx";
 import { Stage } from "./components/Stage.tsx";
 import { ExportDialog } from "./components/ExportDialog.tsx";
 import { VariationsDialog } from "./components/VariationsDialog.tsx";
@@ -275,9 +278,17 @@ export default function App() {
     bootedRef.current = true;
     // Render placeholder noise artwork immediately for feedback (instant —
     // this also cancels any reveal a previous generate left running).
+    // Low-frequency 4x4 placeholder noise is Nyquist-oversampled at 96px and
+    // bilinearly interpolated identically to 512px while avoiding a ~20ms
+    // synchronous boot stall.
+    const previewDims = getPreviewDimensions(params.aspectRatio);
+    const placeholderScale = 96 / Math.max(previewDims.width, previewDims.height);
     void renderArtwork(
       createPlaceholderGrid(
-        getPreviewDimensions(params.aspectRatio),
+        {
+          width: Math.max(2, Math.round(previewDims.width * placeholderScale)),
+          height: Math.max(2, Math.round(previewDims.height * placeholderScale)),
+        },
         params.seed,
         bounds,
       ),
@@ -429,7 +440,8 @@ export default function App() {
       rotation: prev.rotation,
       label: prev.label,
       aspectRatio: prev.aspectRatio,
-      palette: style.defaultParams.palette ?? prev.palette,
+      palette: prev.palette,
+      labelStyle: prev.labelStyle,
       // Reset animation to none — let the user re-enable it for the new style
       animationMode: "none",
     }));
@@ -445,6 +457,8 @@ export default function App() {
         // previous value lets useAutoLabel preserve user-authored text while
         // replacing an auto-authored place name when appropriate.
         label: previous.label,
+        labelStyle: previous.labelStyle,
+        aspectRatio: previous.aspectRatio,
       }));
       // A preset is a fresh composition baseline: re-arm the influence bump
       // (unless the share URL pinned influence values for this session).
@@ -521,6 +535,7 @@ export default function App() {
       window.requestAnimationFrame(() => {
         const target = document.getElementById("style-controls-section-toggle");
         if (target instanceof HTMLElement) {
+          if (target.getAttribute("aria-expanded") === "false") target.click();
           target.scrollIntoView({ block: "nearest" });
           target.focus();
         }
@@ -682,12 +697,7 @@ export default function App() {
     onChange: setParams,
     onStyleChange: handleStyleChange,
     onApplyPreset: handleApplyPreset,
-    onGenerate: handleGenerate,
-    onOpenExport: () => setExportOpen(true),
     onFetchFeatures: osm.fetchFeatures,
-    isLoading: isGenerating,
-    isExporting,
-    isExportingAnimation,
     isFeatureLoading: osm.status.phase === "fetching",
     featureInfo: osm.featureInfo,
     featureError: osm.status.phase === "error" ? osm.status.error.message : null,
@@ -704,7 +714,39 @@ export default function App() {
   };
 
   return (
-    <div className="flex min-h-screen flex-col bg-ground text-ink max-lg:h-[100svh] max-lg:min-h-0 max-lg:overflow-hidden max-lg:pb-[var(--sheet-peek)] lg:h-screen lg:flex-row lg:overflow-hidden">
+    <div className="studio">
+      <header className="studio-header" inert={mapExpanded || mobileSheetModal}>
+        <h1 className="wordmark">
+          <svg width="38" height="32" viewBox="0 0 38 32" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+            {[0, 1, 2, 3, 4, 5].map(i => (
+              <path key={i} d={`M1 ${15+i*3}Q7 ${15+i*3} 12 ${7+i*3.6}T22 ${6+i*3.5}T37 ${14+i*3}`} />
+            ))}
+          </svg>
+          Strata Studio
+        </h1>
+        <OrientationCard
+          place={params.label || `${centerLat.toFixed(4)}, ${centerLng.toFixed(4)}`}
+          style={getStyle(styleId).name}
+          edition={showOrientation ? editionLine : null}
+          onChoosePlace={showOrientation ? handleOrientationChoosePlace : toggleMapExpand}
+          onCustomizeArtwork={showOrientation ? handleOrientationCustomizeArtwork : handleCustomizeArtwork}
+          onDismiss={showOrientation ? dismissOrientation : undefined}
+        />
+        <div className="studio-actions">
+          <button type="button" onClick={handleGenerate} disabled={isGenerating || isExporting || isExportingAnimation}
+            aria-busy={isGenerating} aria-label={isGenerating ? "Regenerating…" : "Regenerate now"}
+            title="Regenerate now" className="tool-button">
+            <Icon name="regenerate" />
+          </button>
+          <button type="button" onClick={openVariations} disabled={!variationsReady}
+            aria-label="Variations" title="Variations" className="tool-button">
+            <Icon name="variations" /><span className="hidden lg:inline">Variations</span>
+          </button>
+          <button type="button" onClick={() => setExportOpen(true)} aria-label="Export…" className={primaryButtonClass}>
+            <Icon name="export" />Export
+          </button>
+        </div>
+      </header>
       {isDesktop && <ControlsPanel {...controlsProps} />}
       <Stage
         canvasRef={canvasRef}
@@ -719,10 +761,8 @@ export default function App() {
         onRetryMapData={osm.status.phase === "error" && isBboxSmallEnough(bounds) ? () => void fetchFeatures(true) : undefined}
         boundsDirty={terrain.boundsDirty}
         onRegenerate={handleGenerate}
-        seed={params.seed}
-        label={params.label}
-        onOpenVariations={openVariations}
-        variationsReady={variationsReady}
+        grid={variationsReady ? terrain.grid : null}
+        onAspectChange={(aspectRatio) => setParams((prev) => ({ ...prev, aspectRatio }))}
         terrainInfo={terrain.terrainInfo}
         warning={terrain.warning}
         errorMessage={errorMessage}
@@ -731,20 +771,6 @@ export default function App() {
         terrainRetryCount={terrain.retryCount}
         onRetryTerrain={handleRetry}
         onCanvasResized={notifyCanvasResized}
-        orientation={
-          showOrientation
-            ? {
-                place:
-                  params.label ||
-                  `${centerLat.toFixed(4)}, ${centerLng.toFixed(4)}`,
-                style: getStyle(styleId).name,
-                edition: editionLine,
-                onChoosePlace: handleOrientationChoosePlace,
-                onCustomizeArtwork: handleOrientationCustomizeArtwork,
-                onDismiss: dismissOrientation,
-              }
-            : null
-        }
         bounds={bounds}
         mapZoom={mapZoom}
         onBoundsChange={handleBoundsChange}
@@ -765,19 +791,18 @@ export default function App() {
           activePlaceId={activePlaceId}
           onSelectPlace={handleSelectPlaceFromSheet}
           onOpenMap={toggleMapExpand}
-          onCopyUrl={() => void copyUrl()}
-          copiedUrl={copiedUrl}
           mapExpanded={mapExpanded}
-          onOpenVariations={openVariations}
-          variationsReady={variationsReady}
-          onShare={() => void share()}
-          shareSupported={shareSupported}
           customizeRequest={customizeRequest}
           onModalStateChange={setMobileSheetModal}
         />
       )}
       <ExportDialog
         open={exportOpen}
+        params={params}
+        styleId={styleId}
+        allPalettes={allPalettes}
+        previewInput={variationsReady ? previewInput : null}
+        artworkLabel={artworkLabel}
         onClose={() => setExportOpen(false)}
         onExportPng={exports.exportPng}
         onExportSvg={exports.exportSvg}

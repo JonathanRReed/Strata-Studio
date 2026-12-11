@@ -18,14 +18,16 @@ export function generateRows(input: ArtworkInput, params: StyleParams): Waveform
 
   // Use animated noise (phase defaults to 0, making it equivalent to createNoise)
   const phase = params.phase ?? 0;
-  const noise = createAnimatedNoise(params.seed, 4, 0.5);
   const noiseStrength = params.noise * params.amplitude;
+  const noise = noiseStrength !== 0 ? createAnimatedNoise(params.seed, 4, 0.5) : null;
 
   return generateRowSegments(width, height, params, (u, v, _x, baseY) => {
     const elevation = sample(u, v);
-    const n = phase > 0
-      ? noise(u * NOISE_SCALE, v * NOISE_SCALE, phase)
-      : noise(u * NOISE_SCALE, v * NOISE_SCALE);
+    const n = noise
+      ? phase > 0
+        ? noise(u * NOISE_SCALE, v * NOISE_SCALE, phase)
+        : noise(u * NOISE_SCALE, v * NOISE_SCALE)
+      : 0;
     const displacement = -params.amplitude * elevation + noiseStrength * n;
     const result = applyFeatureInfluence(displacement, u, v, masks, params);
     return {

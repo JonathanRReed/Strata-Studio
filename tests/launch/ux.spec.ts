@@ -733,3 +733,35 @@ test("@smoke custom palettes restore from an empty store and malformed imports a
   await dialog.getByRole("button", { name: "Close export dialog" }).click();
   await expect(page.getByRole("img", { name: /Imported Atomically/i })).toBeVisible();
 });
+
+test("@smoke phone framing, palette and export follow the same composition", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await startWithoutOrientation(page);
+
+  const frame = page.getByRole("button", { name: "Poster 12:18" });
+  await frame.click();
+  await expect(frame).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => sharedDocument(page.url())?.params.aspectRatio).toBe("12:18");
+  await waitForArtwork(page);
+
+  await page.getByRole("tab", { name: "Style", exact: true }).click();
+  const colors = page.getByRole("group", { name: "Quick palettes" });
+  await colors.getByRole("button", { name: "Aurora" }).click();
+  await page.getByRole("tab", { name: "Classic Studio" }).click();
+  await page.getByRole("button", { name: "Ridge", exact: true }).click();
+  await expect.poll(() => sharedDocument(page.url())?.params.palette).toBe("aurora");
+  await page.getByRole("tab", { name: "Adjust" }).click();
+  await expect(page.getByRole("radio", { name: "Poster" })).toBeChecked();
+  await expect(page.getByRole("combobox", { name: "Aspect ratio" })).toHaveValue("12:18");
+
+  const art = await page.getByRole("img", { name: /Ridge artwork/ }).boundingBox();
+  const sheet = await page.getByRole("region", { name: "Artwork controls" }).boundingBox();
+  expect(art!.y + art!.height).toBeLessThanOrEqual(sheet!.y);
+
+  await page.getByRole("button", { name: "Export…" }).click();
+  const dialog = page.getByRole("dialog", { name: "Export" });
+  await expect(dialog.getByRole("img", { name: /Ridge artwork/ })).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: /683 × 1024 px/ })).toBeVisible();
+  await expect(dialog.getByRole("radio", { name: /2000 × 3000 px/ })).toBeVisible();
+  await expect(dialog.getByText("8 × 12 in · 250 DPI")).toBeVisible();
+});

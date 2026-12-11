@@ -1,3 +1,4 @@
+import { Icon } from "./Icon.tsx";
 import {
   useEffect,
   useRef,
@@ -536,18 +537,23 @@ export default function MapSelector({
   const areaKm2 = bboxAreaKm2(bounds);
   const osmEligible = isBboxSmallEnough(bounds);
   const frameAspect = getAspectValue(aspectRatio);
+  const zoomBy = (delta: number) => {
+    const map = mapRef.current;
+    if (!map) return;
+    pendingMoveCauseRef.current = "zoom";
+    map.jumpTo({ zoom: map.getZoom() + delta });
+  };
 
   return (
     <div className="flex h-full w-full flex-col bg-surface">
-      {/* Viewfinder header: readout, expand toggle, search. Hidden below lg
-          while collapsed — the mobile PiP is a pure locator (tap to expand). */}
-      <div className={`shrink-0 border-b border-hairline ${expanded ? "" : "max-lg:hidden"}`}>
+      {/* Keep one map mounted while switching between locator and editor. */}
+      <div className={`shrink-0 border-b border-hairline ${expanded ? "" : "hidden"}`}>
         <div className="flex items-center gap-2 pl-3">
           <p className="instrument-label min-w-0 flex-1 truncate text-ink-muted">
-            {fmtDeg(centerLat)} {fmtDeg(centerLng)} · Z{Math.round(zoom)} ·{" "}
-            <span className={osmEligible ? "text-ok" : "text-ink-faint"}>
-              {areaKm2.toFixed(1)} KM²
+            <span className={osmEligible ? "text-ok" : "text-amber"}>
+              {areaKm2.toFixed(1)} km²{!osmEligible && " · Zoom in"}
             </span>
+            <span className="ml-4 hidden sm:inline">{fmtDeg(centerLat)} {fmtDeg(centerLng)} · Z{Math.round(zoom)}</span>
           </p>
           <button
             type="button"
@@ -561,11 +567,11 @@ export default function MapSelector({
           <button
             type="button"
             onClick={(event) => onToggleExpand(event.currentTarget)}
-            aria-label={expanded ? "Collapse map" : "Expand map"}
+            aria-label="Collapse map" title="Collapse map"
             aria-expanded={expanded}
-            className="flex h-11 w-11 shrink-0 items-center justify-center text-[15px] text-ink-muted press hover:bg-surface-2 hover:text-ink"
+            className="flex h-11 px-4 shrink-0 items-center justify-center text-sm font-medium text-signal press hover:bg-surface-2 hover:text-ink"
           >
-            <span aria-hidden="true">{expanded ? "✕" : "⤢"}</span>
+            <Icon name="close" />
           </button>
         </div>
         <form onSubmit={handleSubmit} className="flex items-center border-t border-hairline">
@@ -576,7 +582,7 @@ export default function MapSelector({
             value={query}
             onChange={onInputChange}
             maxLength={MAX_SEARCH_QUERY_LENGTH}
-            placeholder="Search place…"
+            placeholder="Search for a place"
             enterKeyHint="search"
             className="h-10 min-w-0 flex-1 bg-transparent px-3 font-mono text-[12px] text-ink outline-none placeholder:text-ink-faint focus:bg-surface-2"
           />
@@ -585,7 +591,7 @@ export default function MapSelector({
             aria-label="Search"
             className="instrument-label press flex h-10 shrink-0 items-center px-3 text-ink-muted hover:text-ink"
           >
-            <span aria-hidden="true" className="text-[14px]">⏎</span>
+            <Icon name="search" />
           </button>
         </form>
         {/* Curated places strip — expanded viewfinder only. */}
@@ -622,8 +628,17 @@ export default function MapSelector({
       {/* Map area — the outlined aspect-aware frame and getFramedBounds share
           the same 70%-contained rectangle from app/aspect.ts. */}
       <div className="relative min-h-0 flex-1 overflow-hidden [container-type:size]">
+        {expanded && (
+          <div className="absolute left-2 top-2 z-[1] flex flex-col rounded-md border border-hairline bg-surface">
+            <button type="button" aria-label="Zoom in" className="size-11 text-xl hover:text-signal"
+              onClick={() => zoomBy(1)}>+</button>
+            <button type="button" aria-label="Zoom out" className="size-11 border-t border-hairline text-xl hover:text-signal"
+              onClick={() => zoomBy(-1)}>−</button>
+          </div>
+        )}
         <div
           ref={containerRef}
+          inert={!expanded}
           style={{ position: "absolute", inset: 0, background: "var(--color-ground)" }}
           aria-label="Map for area selection"
           aria-busy={!mapReady}
@@ -632,7 +647,7 @@ export default function MapSelector({
           <div
             data-testid="export-frame"
             aria-hidden="true"
-            className="relative shadow-[0_0_0_9999px_rgba(0,0,0,0.3)]"
+            className="relative outline outline-signal/60 shadow-[0_0_0_9999px_rgba(0,0,0,0.46)]"
             style={{
               width: `min(70cqw, calc(70cqh * ${frameAspect}))`,
               aspectRatio: String(frameAspect),
@@ -689,8 +704,8 @@ export default function MapSelector({
           </div>
         )}
         <div
-          className={`pointer-events-none absolute bottom-1 left-1.5 right-1.5 font-mono text-[9.5px] leading-tight text-ink-faint ${
-            expanded ? "" : "max-lg:hidden"
+          className={`pointer-events-none absolute bottom-0 left-0 right-0 bg-ground/90 px-3 py-1.5 text-[11px] leading-tight text-ink-muted ${
+            expanded ? "" : "hidden"
           }`}
         >
           Map data &copy; OpenStreetMap contributors, OpenFreeMap &amp;
@@ -704,13 +719,14 @@ export default function MapSelector({
             onClick={(event) => onToggleExpand(event.currentTarget)}
             aria-label="Expand map"
             aria-expanded={false}
-            className="absolute inset-0 z-30 flex items-end justify-end p-1 lg:hidden"
+            title="Expand map"
+            className="absolute inset-0 z-30 flex items-end justify-end p-1 hover:bg-white/10"
           >
             <span
               aria-hidden="true"
               className="flex h-6 w-6 items-center justify-center rounded-sm border border-hairline-2 bg-ground/80 text-[12px] text-ink-muted"
             >
-              ⤢
+              <Icon name="expand" size={15} />
             </span>
           </button>
         )}

@@ -182,7 +182,7 @@ export function ModalSurface({
       aria-labelledby={ariaLabelledby}
       className={`enter-panel ${className}`}
     >
-      {children}
+      {open ? children : null}
     </dialog>
   );
 }

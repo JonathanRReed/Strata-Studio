@@ -9,8 +9,7 @@ import type {
   WaterType,
 } from "../engine/types.ts";
 import type { Scene, ScenePoint, Stroke, StrokeRole } from "../engine/scene.ts";
-import { sampleMask, sampleRasterMask, normalizeGrid, clamp } from "../engine/grid.ts";
-import { projectGeoPoint } from "../engine/grid.ts";
+import { sampleMask, sampleRasterMask, normalizeGrid, clamp, createGeoProjector, type GeoProjector } from "../engine/grid.ts";
 import { hashSeed } from "../engine/noise.ts";
 
 export function mulberry32(seed: number) {
@@ -80,6 +79,90 @@ export type FeatureInfluenceResult = {
   break_: boolean;
 };
 
+// Mask edge magnitude at (u, v): finite differences over one mask texel,
+// so a hard 0-to-1 boundary reads as ~1 and mask interiors read as 0.
+function maskEdgeAt(
+  mask: Float32Array,
+  width: number,
+  height: number,
+  u: number,
+  v: number,
+): number {
+  const eu = 1 / width;
+  const ev = 1 / height;
+  const gx =
+    sampleRasterMask(mask, width, height, clamp(u + eu, 0, 1), v) -
+    sampleRasterMask(mask, width, height, clamp(u - eu, 0, 1), v);
+  const gy =
+    sampleRasterMask(mask, width, height, u, clamp(v + ev, 0, 1)) -
+    sampleRasterMask(mask, width, height, u, clamp(v - ev, 0, 1));
+  return clamp(Math.hypot(gx, gy), 0, 1);
+}
+
+/** True when at least one mask influence relevant to `strataType` is non-zero. */
+export function hasActiveFeatureInfluence(
+  masks: FeatureMasks | undefined,
+  params: StyleParams,
+  strataType?: "building" | "road" | "water",
+): boolean {
+  if (!masks) return false;
+  if ((!strataType || strataType === "building") && params.buildingInfluence !== 0) return true;
+  if ((!strataType || strataType === "road") && params.roadInfluence !== 0) return true;
+  if (
+    (!strataType || strataType === "water") &&
+    (params.oceanInfluence !== 0 ||
+      params.lakeInfluence !== 0 ||
+      params.riverInfluence !== 0 ||
+      params.waterInfluence !== 0)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function applyMaskMode(
+  out: FeatureInfluenceResult,
+  mask: Float32Array,
+  maskW: number,
+  maskH: number,
+  u: number,
+  v: number,
+  val: number,
+  influence: number,
+  mode: MaskMode,
+): void {
+  const strength = (influence / 100) * val;
+  switch (mode) {
+    case "interrupt":
+      // Threshold scales with influence: higher influence = wider gaps.
+      if (val > 1 - influence / 150) out.break_ = true;
+      break;
+    case "amplify":
+      out.displacement += out.displacement * strength * 0.75;
+      break;
+    case "flatten":
+      out.displacement *= 1 - Math.abs(strength);
+      break;
+    case "glow": {
+      // Glow intensity scales with influence and mask coverage.
+      const g = clamp(Math.abs(strength), 0, 1);
+      if (g > out.glowStrength) out.glowStrength = g;
+      break;
+    }
+    case "outline": {
+      // Accent the feature boundary: glow where the mask gradient is high.
+      const g = clamp(Math.abs(influence / 100) * maskEdgeAt(mask, maskW, maskH, u, v), 0, 1);
+      if (g > out.glowStrength) out.glowStrength = g;
+      break;
+    }
+    case "invert":
+      // Negate displacement where the mask is active; partial influence
+      // interpolates through zero (0.5 flattens, 1 fully mirrors).
+      out.displacement *= 1 - 2 * clamp(Math.abs(strength), 0, 1);
+      break;
+  }
+}
+
 export function applyFeatureInfluence(
   displacement: number,
   u: number,
@@ -88,91 +171,74 @@ export function applyFeatureInfluence(
   params: StyleParams,
   strataType?: "building" | "road" | "water",
 ): FeatureInfluenceResult {
-  if (!masks) return { displacement, glow: false, glowStrength: 0, break_: false };
-
-  let d = displacement;
-  let glowStrength = 0;
-  let break_ = false;
-
-  const sampleAt = (mask: Float32Array) =>
-    sampleRasterMask(mask, masks.width, masks.height, u, v);
-
-  // Mask edge magnitude at (u, v): finite differences over one mask texel,
-  // so a hard 0-to-1 boundary reads as ~1 and mask interiors read as 0.
-  const edgeAt = (mask: Float32Array) => {
-    const eu = 1 / masks.width;
-    const ev = 1 / masks.height;
-    const gx =
-      sampleRasterMask(mask, masks.width, masks.height, clamp(u + eu, 0, 1), v) -
-      sampleRasterMask(mask, masks.width, masks.height, clamp(u - eu, 0, 1), v);
-    const gy =
-      sampleRasterMask(mask, masks.width, masks.height, u, clamp(v + ev, 0, 1)) -
-      sampleRasterMask(mask, masks.width, masks.height, u, clamp(v - ev, 0, 1));
-    return clamp(Math.hypot(gx, gy), 0, 1);
+  const out: FeatureInfluenceResult = {
+    displacement,
+    glow: false,
+    glowStrength: 0,
+    break_: false,
   };
+  if (!masks) return out;
 
-  const apply = (mask: Float32Array, val: number, influence: number, mode: MaskMode) => {
-    if (influence === 0 || val < 0.01) return;
-    const strength = (influence / 100) * val;
-    switch (mode) {
-      case "interrupt":
-        // Threshold scales with influence: higher influence = wider gaps.
-        if (val > 1 - influence / 150) break_ = true;
-        break;
-      case "amplify":
-        d += d * strength * 0.75;
-        break;
-      case "flatten":
-        d *= 1 - Math.abs(strength);
-        break;
-      case "glow":
-        // Glow intensity scales with influence and mask coverage.
-        glowStrength = Math.max(glowStrength, clamp(Math.abs(strength), 0, 1));
-        break;
-      case "outline":
-        // Accent the feature boundary: glow where the mask gradient is high.
-        glowStrength = Math.max(
-          glowStrength,
-          clamp(Math.abs(influence / 100) * edgeAt(mask), 0, 1),
-        );
-        break;
-      case "invert":
-        // Negate displacement where the mask is active; partial influence
-        // interpolates through zero (0.5 flattens, 1 fully mirrors).
-        d *= 1 - 2 * clamp(Math.abs(strength), 0, 1);
-        break;
-    }
-  };
+  const checkBuilding = (!strataType || strataType === "building") && params.buildingInfluence !== 0;
+  const checkRoad = (!strataType || strataType === "road") && params.roadInfluence !== 0;
+  const checkWater =
+    (!strataType || strataType === "water") &&
+    (params.oceanInfluence !== 0 ||
+      params.lakeInfluence !== 0 ||
+      params.riverInfluence !== 0 ||
+      params.waterInfluence !== 0);
+
+  if (!checkBuilding && !checkRoad && !checkWater) return out;
+
+  const maskW = masks.width;
+  const maskH = masks.height;
 
   // When strataType is specified (feature-line styles), only apply the mask(s)
   // relevant to that feature type. When undefined (terrain-based styles),
   // apply all masks so the terrain responds to all features.
-  if (!strataType || strataType === "building") {
-    apply(masks.building, sampleAt(masks.building), params.buildingInfluence, params.buildingMode);
+  if (checkBuilding) {
+    const val = sampleRasterMask(masks.building, maskW, maskH, u, v);
+    if (val >= 0.01) applyMaskMode(out, masks.building, maskW, maskH, u, v, val, params.buildingInfluence, params.buildingMode);
   }
-  if (!strataType || strataType === "road") {
-    apply(masks.road, sampleAt(masks.road), params.roadInfluence, params.roadMode);
+  if (checkRoad) {
+    const val = sampleRasterMask(masks.road, maskW, maskH, u, v);
+    if (val >= 0.01) applyMaskMode(out, masks.road, maskW, maskH, u, v, val, params.roadInfluence, params.roadMode);
   }
-  if (!strataType || strataType === "water") {
+  if (checkWater) {
     // Per-type influences take precedence. The combined water mask is
     // max(ocean, lake, river), so applying it on top of an active per-type
     // influence would double-apply on the same pixel; the combined water
     // influence only covers pixels no active per-type influence handles.
-    const oceanVal = sampleAt(masks.ocean);
-    const lakeVal = sampleAt(masks.lake);
-    const riverVal = sampleAt(masks.river);
-    const oceanActive = params.oceanInfluence !== 0 && oceanVal >= 0.01;
-    const lakeActive = params.lakeInfluence !== 0 && lakeVal >= 0.01;
-    const riverActive = params.riverInfluence !== 0 && riverVal >= 0.01;
-    if (oceanActive) apply(masks.ocean, oceanVal, params.oceanInfluence, params.oceanMode);
-    if (lakeActive) apply(masks.lake, lakeVal, params.lakeInfluence, params.lakeMode);
-    if (riverActive) apply(masks.river, riverVal, params.riverInfluence, params.riverMode);
-    if (!oceanActive && !lakeActive && !riverActive) {
-      apply(masks.water, sampleAt(masks.water), params.waterInfluence, params.waterMode);
+    let perTypeActive = false;
+    if (params.oceanInfluence !== 0) {
+      const oceanVal = sampleRasterMask(masks.ocean, maskW, maskH, u, v);
+      if (oceanVal >= 0.01) {
+        perTypeActive = true;
+        applyMaskMode(out, masks.ocean, maskW, maskH, u, v, oceanVal, params.oceanInfluence, params.oceanMode);
+      }
+    }
+    if (params.lakeInfluence !== 0) {
+      const lakeVal = sampleRasterMask(masks.lake, maskW, maskH, u, v);
+      if (lakeVal >= 0.01) {
+        perTypeActive = true;
+        applyMaskMode(out, masks.lake, maskW, maskH, u, v, lakeVal, params.lakeInfluence, params.lakeMode);
+      }
+    }
+    if (params.riverInfluence !== 0) {
+      const riverVal = sampleRasterMask(masks.river, maskW, maskH, u, v);
+      if (riverVal >= 0.01) {
+        perTypeActive = true;
+        applyMaskMode(out, masks.river, maskW, maskH, u, v, riverVal, params.riverInfluence, params.riverMode);
+      }
+    }
+    if (!perTypeActive && params.waterInfluence !== 0) {
+      const waterVal = sampleRasterMask(masks.water, maskW, maskH, u, v);
+      if (waterVal >= 0.01) applyMaskMode(out, masks.water, maskW, maskH, u, v, waterVal, params.waterInfluence, params.waterMode);
     }
   }
 
-  return { displacement: d, glow: glowStrength > 0, glowStrength, break_ };
+  out.glow = out.glowStrength > 0;
+  return out;
 }
 
 export type GlowRun = { points: ScenePoint[]; strength: number };
@@ -316,11 +382,9 @@ export function applyInfluenceToLine(
 
 function geometryToLines(
   geometry: GeoGeometry,
-  bounds: GeoBounds,
-  width: number,
-  height: number,
+  projector: GeoProjector,
 ): { points: ScenePoint[]; closed: boolean }[] {
-  const project = (c: [number, number]) => projectGeoPoint(c[0], c[1], bounds, width, height);
+  const project = (c: [number, number]) => projector.point(c[0], c[1]);
   switch (geometry.type) {
     case "Point":
       return [];
@@ -357,9 +421,10 @@ export function featureLines(
   height: number,
 ): FeatureLine[] {
   if (!features) return [];
+  const projector = createGeoProjector(bounds, width, height);
   const out: FeatureLine[] = [];
   for (const f of features.features) {
-    for (const line of geometryToLines(f.geometry, bounds, width, height)) {
+    for (const line of geometryToLines(f.geometry, projector)) {
       if (line.points.length > 1) {
         out.push({
           ...line,
@@ -427,42 +492,106 @@ export type RowPointResult = {
  */
 /** Adaptive row samples retain thin map features without globally increasing terrain detail. */
 export function createFeatureAwareRowSampler(width: number, xStep: number, params: StyleParams, masks?: FeatureMasks): (v: number) => number[] {
+  const baseXs: number[] = [];
+  for (let x = 0; x < width; x += xStep) baseXs.push(x);
+  const lastX = Math.max(0, width - 1);
+  if (baseXs.length === 0 || baseXs[baseXs.length - 1] !== lastX) baseXs.push(lastX);
+
   // Keep terrain's chosen detail outside geographic features, but never let
   // coarse row vertices step completely over a thin loaded road/building.
-  const activeMasks = masks ? [
-    [masks.building, params.buildingInfluence], [masks.road, params.roadInfluence],
-    [masks.water, params.waterInfluence], [masks.ocean, params.oceanInfluence],
-    [masks.lake, params.lakeInfluence], [masks.river, params.riverInfluence],
-  ].filter((entry) => (entry[1] as number) > 0).map((entry) => entry[0] as Float32Array) : [];
+  const activeMasks: Float32Array[] = [];
+  if (masks && masks.width > 1) {
+    if (params.buildingInfluence > 0) activeMasks.push(masks.building);
+    if (params.roadInfluence > 0) activeMasks.push(masks.road);
+    if (params.waterInfluence > 0) activeMasks.push(masks.water);
+    if (params.oceanInfluence > 0) activeMasks.push(masks.ocean);
+    if (params.lakeInfluence > 0) activeMasks.push(masks.lake);
+    if (params.riverInfluence > 0) activeMasks.push(masks.river);
+  }
+  if (!masks || activeMasks.length === 0) {
+    return () => baseXs;
+  }
+
+  const maskW = masks.width;
+  const maskH = masks.height;
+  const maxCol = maskW - 1;
+  const maskCount = activeMasks.length;
+
   return (v) => {
-    const sampleXs = new Set<number>();
-    for (let x = 0; x < width; x += xStep) sampleXs.add(x);
-    sampleXs.add(Math.max(0, width - 1));
-    if (masks && activeMasks.length) {
-      const maskY = clamp(v * masks.height - 0.5, 0, masks.height - 1);
-      const y0 = Math.floor(maskY), y1 = Math.ceil(maskY);
-      for (let column = 0; column < masks.width; column++) {
-        const crossesFeature = activeMasks.some((mask) => {
-          for (const row of [y0, y1]) {
-            const offset = row * masks.width;
-            const center = mask[offset + column];
-            const left = mask[offset + Math.max(0, column - 1)];
-            const right = mask[offset + Math.min(masks.width - 1, column + 1)];
-            if (Math.max(center, left, right) >= 0.01 &&
-              (Math.abs(center - left) > 1e-6 || Math.abs(center - right) > 1e-6)) return true;
+    const maskY = clamp(v * maskH - 0.5, 0, maskH - 1);
+    const y0 = Math.floor(maskY);
+    const y1 = Math.ceil(maskY);
+    const off0 = y0 * maskW;
+    const off1 = y1 * maskW;
+    const sameRow = y0 === y1;
+
+    let extras: number[] | null = null;
+    for (let column = 0; column < maskW; column++) {
+      const leftCol = column > 0 ? column - 1 : 0;
+      const rightCol = column < maxCol ? column + 1 : maxCol;
+      let crossesFeature = false;
+      for (let m = 0; m < maskCount; m++) {
+        const mask = activeMasks[m];
+        const c0 = mask[off0 + column];
+        const l0 = mask[off0 + leftCol];
+        const r0 = mask[off0 + rightCol];
+        if ((c0 >= 0.01 || l0 >= 0.01 || r0 >= 0.01) && (Math.abs(c0 - l0) > 1e-6 || Math.abs(c0 - r0) > 1e-6)) {
+          crossesFeature = true;
+          break;
+        }
+        if (!sameRow) {
+          const c1 = mask[off1 + column];
+          const l1 = mask[off1 + leftCol];
+          const r1 = mask[off1 + rightCol];
+          if ((c1 >= 0.01 || l1 >= 0.01 || r1 >= 0.01) && (Math.abs(c1 - l1) > 1e-6 || Math.abs(c1 - r1) > 1e-6)) {
+            crossesFeature = true;
+            break;
           }
-          return false;
-        });
-        if (!crossesFeature) continue;
-        // Include the texel center and sub-texel threshold crossings. Sampling
-        // only whole output pixels can miss even a fully occupied thin mask.
-        for (let quarter = -3; quarter <= 3; quarter++) {
-          const x = ((column + 0.5 + quarter / 4) / masks.width) * (width - 1);
-          if (x >= 0 && x < width) sampleXs.add(x);
         }
       }
+      if (!crossesFeature) continue;
+      if (!extras) extras = [];
+      // Include the texel center and sub-texel threshold crossings. Sampling
+      // only whole output pixels can miss even a fully occupied thin mask.
+      const basePos = column + 0.5;
+      for (let quarter = -3; quarter <= 3; quarter++) {
+        const x = ((basePos + quarter / 4) / maskW) * (width - 1);
+        if (x >= 0 && x < width) extras.push(x);
+      }
     }
-    return [...sampleXs].sort((a, b) => a - b);
+
+    if (!extras) return baseXs;
+
+    // Merge sorted baseXs with extras (which are nearly monotonic across columns)
+    extras.sort((a, b) => a - b);
+    const merged: number[] = [];
+    let bi = 0;
+    let ei = 0;
+    let prev = -1;
+    while (bi < baseXs.length && ei < extras.length) {
+      const bv = baseXs[bi];
+      const ev = extras[ei];
+      const val = bv <= ev ? (bi++, bv) : (ei++, ev);
+      if (val !== prev) {
+        merged.push(val);
+        prev = val;
+      }
+    }
+    while (bi < baseXs.length) {
+      const val = baseXs[bi++];
+      if (val !== prev) {
+        merged.push(val);
+        prev = val;
+      }
+    }
+    while (ei < extras.length) {
+      const val = extras[ei++];
+      if (val !== prev) {
+        merged.push(val);
+        prev = val;
+      }
+    }
+    return merged;
   };
 }
 

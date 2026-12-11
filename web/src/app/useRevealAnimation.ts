@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, type RefObject } from "react";
 import { getStyle } from "../studios/registry.ts";
-import { renderSceneCanvas } from "../engine/scene.ts";
-import { sceneWithDrawProgress } from "../engine/animation.ts";
+import { createIncrementalRevealRenderer, renderSceneCanvas } from "../engine/scene.ts";
+import { drawProgressSplit } from "../engine/animation.ts";
 import { defaultPalette } from "../presets/palettes.ts";
 import type {
   ArtworkInput,
@@ -221,6 +221,14 @@ export function useRevealAnimation({
       const scene = getStyle(styleId).generate(input, { ...params, phase: 0 });
       if (scene.strokes.length === 0) return false;
       const palette = allPalettes[params.palette] ?? allPalettes[defaultPalette];
+      const renderRevealFrame = createIncrementalRevealRenderer(
+        scene,
+        params,
+        palette,
+        input.width,
+        input.height,
+        input.masks,
+      );
 
       return await new Promise<boolean>((resolve, reject) => {
         let settled = false;
@@ -279,17 +287,11 @@ export function useRevealAnimation({
               state.complete();
               return;
             }
-            const partial = sceneWithDrawProgress(scene, revealProgress(elapsed));
-            renderSceneCanvas(
-              ctx,
-              partial,
-              params,
-              palette,
-              input.width,
-              input.height,
-              false,
-              input.masks,
+            const { completedCount, partialStrokes } = drawProgressSplit(
+              scene,
+              revealProgress(elapsed),
             );
+            renderRevealFrame(ctx, completedCount, partialStrokes);
             // Re-check before scheduling: cancelReveal may have nulled the
             // state during the synchronous render above. Without this guard
             // the callback schedules a new rAF that cancelAnimationFrame

@@ -7,6 +7,7 @@ import {
   elevationGradient,
   findPeak,
   applyFeatureInfluence,
+  hasActiveFeatureInfluence,
   glowRuns,
   createRng,
   generateRowSegments,
@@ -75,9 +76,10 @@ export const seismic: ArtStyle = {
       const grad = elevationGradient(sample, u, v);
       const magnitude = Math.min(1, Math.hypot(grad.dx, grad.dy) * 0.5);
       const spike = (phase > 0 ? jitter(u * 40, v * 6, phase) : jitter(u * 40, v * 6)) * magnitude;
-      const displacement =
-        -params.amplitude * (sample(u, v) * 0.25 + spike) -
-        params.noise * params.amplitude * (phase > 0 ? jitter(u * 90, v * 90, phase) : jitter(u * 90, v * 90)) * magnitude;
+      const hfNoise = params.noise !== 0
+        ? params.noise * params.amplitude * (phase > 0 ? jitter(u * 90, v * 90, phase) : jitter(u * 90, v * 90)) * magnitude
+        : 0;
+      const displacement = -params.amplitude * (sample(u, v) * 0.25 + spike) - hfNoise;
       const res = applyFeatureInfluence(displacement, u, v, input.masks, params);
       return { y: baseY + res.displacement, glow: res.glow, glowStrength: res.glowStrength, break_: res.break_ };
     });
@@ -122,7 +124,7 @@ export const gravityWell: ArtStyle = {
     const py = peak.v * input.height;
     const pull = params.amplitude / 100;
     const phase = params.phase ?? 0;
-    const noise = createAnimatedNoise(params.seed + ":gravity", 3, 0.5);
+    const noise = params.noise !== 0 ? createAnimatedNoise(params.seed + ":gravity", 3, 0.5) : null;
 
     return rowLoop(input, params, (u, v, x, baseY) => {
       const dx = px - x;
@@ -130,7 +132,7 @@ export const gravityWell: ArtStyle = {
       const dist = Math.hypot(dx, dy) || 1;
       const falloff = 1 / (1 + Math.pow(dist / (width * 0.35), 2));
       const w = pull * falloff * (0.5 + sample(u, v) * 0.5);
-      const n = params.noise * params.amplitude * (noise(u * 6, v * 6, phase)) * 0.2;
+      const n = noise ? params.noise * params.amplitude * noise(u * 6, v * 6, phase) * 0.2 : 0;
       const res = applyFeatureInfluence(dy * w + n, u, v, masks, params);
       return {
         x: x + dx * w,
@@ -154,13 +156,14 @@ export const magneticField: ArtStyle = {
     const { width, height, masks } = input;
     const sample = elevationSampler(input);
     const phase = params.phase ?? 0;
-    const noise = createAnimatedNoise(params.seed + ":field", 3, 0.5);
+    const noise = params.noise !== 0 ? createAnimatedNoise(params.seed + ":field", 3, 0.5) : null;
     const rng = createRng(params.seed + ":fieldseeds");
     const strokes: Stroke[] = [];
 
     const gridN = Math.round(clamp(600 / params.spacing, 12, 60));
     const stepLen = 3 + (1 - clamp(params.detail, 0.1, 1)) * 3;
     const steps = Math.round(20 + params.amplitude * 0.6);
+    const useInfluence = hasActiveFeatureInfluence(masks, params);
 
     for (let gy = 0; gy < gridN; gy++) {
       for (let gx = 0; gx < gridN; gx++) {
@@ -171,7 +174,6 @@ export const magneticField: ArtStyle = {
           const u = clamp(x / (width - 1 || 1), 0, 1);
           const v = clamp(y / (height - 1 || 1), 0, 1);
           const grad = elevationGradient(sample, u, v, 0.02);
-          const angleNoise = (noise(u * 5, v * 5, phase)) * Math.PI * params.noise * 2;
           // Keep flatness independent of output resolution, then convert
           // derivatives to pixels before rotating into an isoline tangent.
           if (Math.hypot(grad.dx, grad.dy) < 0.02) break;
@@ -181,18 +183,31 @@ export const magneticField: ArtStyle = {
           if (mag === 0) break;
           fx /= mag;
           fy /= mag;
-          const cos = Math.cos(angleNoise);
-          const sin = Math.sin(angleNoise);
-          const rx = fx * cos - fy * sin;
-          const ry = fx * sin + fy * cos;
+          let rx = fx;
+          let ry = fy;
+          if (noise) {
+            const angleNoise = noise(u * 5, v * 5, phase) * Math.PI * params.noise * 2;
+            const cos = Math.cos(angleNoise);
+            const sin = Math.sin(angleNoise);
+            rx = fx * cos - fy * sin;
+            ry = fx * sin + fy * cos;
+          }
           // Features modulate the step length: amplify stretches streamlines,
           // flatten stalls them inside the feature, interrupt cuts them.
-          const res = applyFeatureInfluence(stepLen, u, v, masks, params);
-          if (res.break_) break;
-          x += rx * res.displacement;
-          y += ry * res.displacement;
+          let disp = stepLen;
+          let ptGlow = false;
+          let ptGlowStrength = 0;
+          if (useInfluence) {
+            const res = applyFeatureInfluence(stepLen, u, v, masks, params);
+            if (res.break_) break;
+            disp = res.displacement;
+            ptGlow = res.glow;
+            ptGlowStrength = res.glowStrength;
+          }
+          x += rx * disp;
+          y += ry * disp;
           if (x < 0 || x > width || y < 0 || y > height) break;
-          points.push({ x, y, glow: res.glow, glowStrength: res.glowStrength });
+          points.push({ x, y, glow: ptGlow, glowStrength: ptGlowStrength });
         }
         if (points.length > 4) {
           strokes.push({ points: points.map((p) => ({ x: p.x, y: p.y })), role: "foreground" });
@@ -220,7 +235,7 @@ export const pulseRings: ArtStyle = {
     const cx = peak.u * width;
     const cy = peak.v * height;
     const phase = params.phase ?? 0;
-    const noise = createAnimatedNoise(params.seed + ":rings", 3, 0.5);
+    const noise = params.noise !== 0 ? createAnimatedNoise(params.seed + ":rings", 3, 0.5) : null;
     const strokes: Stroke[] = [];
 
     const maxR = Math.hypot(Math.max(cx, width - cx), Math.max(cy, height - cy));
@@ -240,12 +255,14 @@ export const pulseRings: ArtStyle = {
       };
       for (let a = 0; a <= angleSteps; a++) {
         const theta = (a / angleSteps) * Math.PI * 2;
-        const bx = cx + Math.cos(theta) * r;
-        const by = cy + Math.sin(theta) * r;
+        const cosT = Math.cos(theta);
+        const sinT = Math.sin(theta);
+        const bx = cx + cosT * r;
+        const by = cy + sinT * r;
         const u = clamp(bx / (width - 1 || 1), 0, 1);
         const v = clamp(by / (height - 1 || 1), 0, 1);
         const elev = sample(u, v);
-        const n = (noise(u * 5 + r * 0.01, v * 5, phase)) * params.noise;
+        const n = noise ? noise(u * 5 + r * 0.01, v * 5, phase) * params.noise : 0;
         const offset = params.amplitude * (elev - 0.5 + n) * 0.6;
         const res = applyFeatureInfluence(offset, u, v, masks, params);
         if (res.break_) {
@@ -253,8 +270,8 @@ export const pulseRings: ArtStyle = {
           continue;
         }
         const rr = r + res.displacement;
-        const x = cx + Math.cos(theta) * rr;
-        const y = cy + Math.sin(theta) * rr;
+        const x = cx + cosT * rr;
+        const y = cy + sinT * rr;
         if (x < -20 || x > width + 20 || y < -20 || y > height + 20) {
           flush();
           continue;

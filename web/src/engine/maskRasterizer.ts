@@ -6,7 +6,7 @@ import type {
   FeatureMasks,
   WaterType,
 } from './types.ts';
-import { projectGeoPoint } from './grid.ts';
+import { createGeoProjector, type GeoProjector } from './grid.ts';
 
 type Point = [number, number];
 
@@ -52,12 +52,15 @@ export function buildFeatureMasks(
   width: number,
   height: number,
 ): FeatureMasks {
-  const layers: Record<Layer, CanvasRenderingContext2D> = {
-    building: createLayerCanvas(width, height),
-    road: createLayerCanvas(width, height),
-    ocean: createLayerCanvas(width, height),
-    lake: createLayerCanvas(width, height),
-    river: createLayerCanvas(width, height),
+  const projector = createGeoProjector(bounds, width, height);
+  const layers: Partial<Record<Layer, CanvasRenderingContext2D>> = {};
+  const getLayer = (layer: Layer): CanvasRenderingContext2D => {
+    let ctx = layers[layer];
+    if (!ctx) {
+      ctx = createLayerCanvas(width, height);
+      layers[layer] = ctx;
+    }
+    return ctx;
   };
 
   const oceanCoastlines: { points: { x: number; y: number }[]; isClosed: boolean; waterInside: boolean }[] = [];
@@ -68,31 +71,44 @@ export function buildFeatureMasks(
     if (strataType === 'water') {
       const waterType: WaterType = feature.properties.waterType ?? 'lake';
       if (waterType === 'ocean' && feature.geometry.type === 'LineString') {
-        const points = feature.geometry.coordinates.map((c) => projectPoint(c, bounds, width, height));
+        const coords = feature.geometry.coordinates;
+        const points = new Array<{ x: number; y: number }>(coords.length);
+        for (let i = 0; i < coords.length; i++) {
+          const c = coords[i];
+          points[i] = projector.point(c[0], c[1]);
+        }
         const coast = classifyCoastline(points);
         if (coast) oceanCoastlines.push(coast);
         continue;
       }
-      rasterizeWaterFeature(feature, layers, bounds, width, height);
+      rasterizeWaterFeature(feature, getLayer, projector, width, height);
       continue;
     }
 
-    const ctx = layers[strataType];
+    const ctx = getLayer(strataType);
+    // Separate strokes preserve the accumulated coverage at road junctions.
     ctx.lineWidth = 2;
-    drawGeometry(ctx, feature.geometry, bounds, width, height, strataType === 'road' ? 'stroke' : 'fill');
+    drawGeometry(ctx, feature.geometry, projector, strataType === 'road' ? 'stroke' : 'fill');
   }
 
-  fillOceanLayer(layers.ocean, oceanCoastlines, width, height);
+  if (oceanCoastlines.length > 0) {
+    fillOceanLayer(getLayer('ocean'), oceanCoastlines, width, height);
+  }
 
-  const building = readMask(layers.building, width, height);
-  const road = readMask(layers.road, width, height);
-  const ocean = readMask(layers.ocean, width, height);
-  const lake = readMask(layers.lake, width, height);
-  const river = readMask(layers.river, width, height);
+  const building = readMaskOrEmpty(layers.building, width, height);
+  const road = readMaskOrEmpty(layers.road, width, height);
+  const ocean = readMaskOrEmpty(layers.ocean, width, height);
+  const lake = readMaskOrEmpty(layers.lake, width, height);
+  const river = readMaskOrEmpty(layers.river, width, height);
 
   const water = new Float32Array(width * height);
-  for (let i = 0; i < water.length; i++) {
-    water[i] = Math.max(ocean[i], lake[i], river[i]);
+  if (layers.ocean || layers.lake || layers.river) {
+    for (let i = 0; i < water.length; i++) {
+      const ov = ocean[i];
+      const lv = lake[i];
+      const rv = river[i];
+      water[i] = ov >= lv ? (ov >= rv ? ov : rv) : (lv >= rv ? lv : rv);
+    }
   }
 
   return { width, height, building, road, water, ocean, lake, river };
@@ -100,22 +116,22 @@ export function buildFeatureMasks(
 
 function rasterizeWaterFeature(
   feature: GeoFeature,
-  layers: Record<Layer, CanvasRenderingContext2D>,
-  bounds: GeoBounds,
+  getLayer: (layer: Layer) => CanvasRenderingContext2D,
+  projector: GeoProjector,
   width: number,
   height: number,
 ): void {
   const waterType: WaterType = feature.properties.waterType ?? 'lake';
-  const ctx = layers[waterType];
+  const ctx = getLayer(waterType);
   const geometry = feature.geometry;
 
   if (geometry.type === 'LineString' || geometry.type === 'MultiLineString') {
     const waterway =
       typeof feature.properties.waterway === 'string' ? feature.properties.waterway : undefined;
     ctx.lineWidth = waterwayStrokeWidth(waterway, width, height);
-    drawGeometry(ctx, geometry, bounds, width, height, 'stroke');
+    drawGeometry(ctx, geometry, projector, 'stroke');
   } else {
-    drawGeometry(ctx, geometry, bounds, width, height, 'fill');
+    drawGeometry(ctx, geometry, projector, 'fill');
   }
 }
 
@@ -311,25 +327,14 @@ function tracePath(
   }
 }
 
-function projectPoint(
-  point: Point,
-  bounds: GeoBounds,
-  width: number,
-  height: number,
-): { x: number; y: number } {
-  return projectGeoPoint(point[0], point[1], bounds, width, height);
-}
-
 function drawGeometry(
   ctx: CanvasRenderingContext2D,
   geometry: GeoGeometry,
-  bounds: GeoBounds,
-  width: number,
-  height: number,
+  projector: GeoProjector,
   mode: 'fill' | 'stroke',
 ): void {
   ctx.beginPath();
-  buildPath(ctx, geometry, bounds, width, height);
+  buildPath(ctx, geometry, projector);
 
   if (geometry.type === 'LineString' || geometry.type === 'MultiLineString') {
     ctx.stroke();
@@ -343,34 +348,33 @@ function drawGeometry(
 function buildPath(
   ctx: CanvasRenderingContext2D,
   geometry: GeoGeometry,
-  bounds: GeoBounds,
-  width: number,
-  height: number,
+  projector: GeoProjector,
 ): void {
   switch (geometry.type) {
     case 'Point': {
-      const p = projectPoint(geometry.coordinates, bounds, width, height);
-      ctx.moveTo(p.x + 2, p.y);
-      ctx.arc(p.x, p.y, 2, 0, Math.PI * 2);
+      const px = projector.x(geometry.coordinates[0]);
+      const py = projector.y(geometry.coordinates[1]);
+      ctx.moveTo(px + 2, py);
+      ctx.arc(px, py, 2, 0, Math.PI * 2);
       break;
     }
     case 'LineString': {
-      drawLineString(ctx, geometry.coordinates, bounds, width, height);
+      drawLineString(ctx, geometry.coordinates, projector);
       break;
     }
     case 'MultiLineString': {
       for (const line of geometry.coordinates) {
-        drawLineString(ctx, line, bounds, width, height);
+        drawLineString(ctx, line, projector);
       }
       break;
     }
     case 'Polygon': {
-      drawPolygon(ctx, geometry.coordinates, bounds, width, height);
+      drawPolygon(ctx, geometry.coordinates, projector);
       break;
     }
     case 'MultiPolygon': {
       for (const polygon of geometry.coordinates) {
-        drawPolygon(ctx, polygon, bounds, width, height);
+        drawPolygon(ctx, polygon, projector);
       }
       break;
     }
@@ -380,54 +384,52 @@ function buildPath(
 function drawLineString(
   ctx: CanvasRenderingContext2D,
   coords: Point[],
-  bounds: GeoBounds,
-  width: number,
-  height: number,
+  projector: GeoProjector,
 ): void {
   if (coords.length === 0) return;
 
-  const start = projectPoint(coords[0], bounds, width, height);
-  ctx.moveTo(start.x, start.y);
+  const first = coords[0];
+  ctx.moveTo(projector.x(first[0]), projector.y(first[1]));
 
   for (let i = 1; i < coords.length; i++) {
-    const p = projectPoint(coords[i], bounds, width, height);
-    ctx.lineTo(p.x, p.y);
+    const c = coords[i];
+    ctx.lineTo(projector.x(c[0]), projector.y(c[1]));
   }
 }
 
 function drawPolygon(
   ctx: CanvasRenderingContext2D,
   rings: Point[][],
-  bounds: GeoBounds,
-  width: number,
-  height: number,
+  projector: GeoProjector,
 ): void {
   for (const ring of rings) {
     if (ring.length === 0) continue;
 
-    const start = projectPoint(ring[0], bounds, width, height);
-    ctx.moveTo(start.x, start.y);
+    const first = ring[0];
+    ctx.moveTo(projector.x(first[0]), projector.y(first[1]));
 
     for (let i = 1; i < ring.length; i++) {
-      const p = projectPoint(ring[i], bounds, width, height);
-      ctx.lineTo(p.x, p.y);
+      const c = ring[i];
+      ctx.lineTo(projector.x(c[0]), projector.y(c[1]));
     }
 
     ctx.closePath();
   }
 }
 
-function readMask(
-  ctx: CanvasRenderingContext2D,
+function readMaskOrEmpty(
+  ctx: CanvasRenderingContext2D | undefined,
   width: number,
   height: number,
 ): Float32Array {
+  if (!ctx) return new Float32Array(width * height);
   const imageData = ctx.getImageData(0, 0, width, height);
   const data = imageData.data;
   const mask = new Float32Array(width * height);
+  const inv255 = 1 / 255;
 
   for (let i = 0; i < mask.length; i++) {
-    mask[i] = data[i * 4 + 3] / 255;
+    mask[i] = data[i * 4 + 3] * inv255;
   }
 
   return mask;

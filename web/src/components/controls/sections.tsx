@@ -22,6 +22,7 @@ import { presets, defaultStyleParams, applyPreset, type Preset } from "../../pre
 import { stylesByStudio, getStyle } from "../../studios/registry.ts";
 import { cacheStats, clearCache, type CacheStats } from "../../data/cache.ts";
 import { MAX_LABEL_LENGTH, MAX_SEED_LENGTH } from "../../app/stateSafety.ts";
+import { paletteNames, palettes } from "../../presets/palettes.ts";
 import { PalettePicker } from "../PalettePicker.tsx";
 import { ThumbGrid, type ThumbGridItem } from "../ThumbGrid.tsx";
 import {
@@ -54,7 +55,7 @@ const MASK_MODE_DESCRIPTIONS: Record<MaskMode, string> = {
 
 const ANIMATION_MODE_DESCRIPTIONS: Record<AnimationMode, string> = {
   none: "Static artwork",
-  drift: "Noise field scrolls over time, so the lines breathe",
+  drift: "Noise moves across the terrain",
   draw: "Lines draw themselves in stroke by stroke, then loop",
   parallax: "Depth layers separate and drift at different speeds",
 };
@@ -92,7 +93,7 @@ export function StudioSwitcher({
     <div
       role="tablist"
       aria-label="Studio"
-      className={`${className ? `${className} ` : ""}grid grid-cols-2 overflow-hidden rounded-sm border border-hairline`}
+      className={`${className ? `${className} ` : ""}studio-switcher grid grid-cols-2 rounded-md border border-hairline`}
     >
       {STUDIOS.map((s, i) => (
         <button
@@ -121,21 +122,28 @@ export function StudioSwitcher({
   );
 }
 
+const quickPalettes = ["monochrome", "cream", "desert", "magma", "rosewood", "blueprint", "aurora", "neon"];
+
 export function StyleSection({
+  onPaletteChange,
+  selectedPalette,
   studio,
   styleId,
   palette,
   onStyleChange,
   terrainGrid,
+  deferThumbnails = false,
 }: {
   studio: Studio;
   styleId: string;
+  onPaletteChange: (id: string) => void;
+  selectedPalette: Palette;
   /** Current palette id, held constant across the grid so styles are comparable. */
   palette: string;
   onStyleChange: (styleId: string) => void;
   terrainGrid: ElevationGrid | null;
+  deferThumbnails?: boolean;
 }) {
-  const activeStyle = getStyle(styleId);
   const styleItems = useMemo<ThumbGridItem[]>(
     () =>
       stylesByStudio[studio].map((style) => ({
@@ -159,11 +167,25 @@ export function StyleSection({
       <ThumbGrid
         items={styleItems}
         selectedId={styleId}
+        palette={selectedPalette}
         onSelect={onStyleChange}
         grid={terrainGrid ?? undefined}
         columns={3}
+        defer={deferThumbnails}
       />
-      <p className="text-[12px] leading-snug text-ink-faint">{activeStyle.description}</p>
+      <div role="group" aria-label="Quick palettes" className="grid grid-cols-8">
+        {quickPalettes.map((id) => {
+          const { background, foreground, accent } = palettes[id];
+          return (
+            <button key={id} type="button" aria-label={`Use ${paletteNames[id]} palette`} title={paletteNames[id]}
+              aria-pressed={id === palette} onClick={() => onPaletteChange(id)}
+              className="press group grid h-10 place-items-center">
+              <span className="size-6 rounded-full border border-white/25 outline-offset-3 group-hover:outline group-aria-pressed:outline-2 group-aria-pressed:outline-signal"
+                style={{ background: `linear-gradient(125deg, ${background} 46%, ${foreground} 46% 76%, ${accent} 76%)` }} />
+            </button>
+          );
+        })}
+      </div>
     </Section>
   );
 }
@@ -172,10 +194,12 @@ export function PresetsSection({
   studio,
   onApplyPreset,
   terrainGrid,
+  deferThumbnails = false,
 }: {
   studio: Studio;
   onApplyPreset: (preset: Preset) => void;
   terrainGrid: ElevationGrid | null;
+  deferThumbnails?: boolean;
 }) {
   const studioPresets = useMemo(
     () => presets.filter((p) => getStyle(p.styleId).studio === studio),
@@ -208,6 +232,7 @@ export function PresetsSection({
         onSelect={handlePresetSelect}
         grid={terrainGrid ?? undefined}
         columns={3}
+        defer={deferThumbnails}
       />
     </Section>
   );
@@ -331,19 +356,13 @@ export function FeaturesSection({
     controls.has("buildingInfluence") || controls.has("roadInfluence") || controls.has("waterInfluence") ||
     controls.has("oceanInfluence") || controls.has("lakeInfluence") || controls.has("riverInfluence");
 
-  const buildingCount = featureInfo?.match(/Loaded (\d+) buildings/)?.[1];
   const featureChip = isFeatureLoading ? (
     <span className="status-live text-ink-muted">Fetching features</span>
   ) : featureError ? (
     <span className="text-alarm">Feature fetch failed</span>
   ) : osmAreaHint ? (
     <span className="text-ink-faint">Area too large, zoom in</span>
-  ) : hasFeatures ? (
-    <span className="text-ok">
-      Features loaded
-      {buildingCount ? ` · ${Number(buildingCount).toLocaleString("en-US")} buildings` : ""}
-    </span>
-  ) : (
+  ) : hasFeatures ? null : (
     <span className="text-ink-faint">No features loaded</span>
   );
 
@@ -351,11 +370,11 @@ export function FeaturesSection({
     <Section
       title="Features"
       defaultOpen={hasFeatures || !!featureError}
-      badge={hasFeatures ? "loaded" : undefined}
+      badge={hasFeatures && !featureError && !isFeatureLoading ? "loaded" : undefined}
     >
-      <p role="status" className="instrument-label" title={featureInfo ?? osmAreaHint ?? undefined}>
-        {featureChip}
-      </p>
+      {featureChip && (
+        <p role="status" className="instrument-label">{featureChip}</p>
+      )}
       {featureInfo && !isFeatureLoading && !featureError && (
         <p className="text-[12px] leading-relaxed text-ink-muted">{featureInfo}</p>
       )}
@@ -532,7 +551,7 @@ export function AnimationSection({
   return (
     <Section title="Animation" defaultOpen={params.animationMode !== "none"}>
       <div className="flex flex-col gap-1.5 text-[13px] text-ink-muted">
-        <span className="flex items-center gap-1.5">
+        <span className="relative flex items-center gap-1.5">
           <label htmlFor={animationStyleId}>Animation style</label>
           <InfoDot
             label="Animation style"
@@ -548,9 +567,9 @@ export function AnimationSection({
           className={selectClass}
         >
           <option value="none">None (static)</option>
-          <option value="drift">Drift · organic breathing</option>
-          <option value="draw">Draw-in · stroke reveal</option>
-          <option value="parallax">Parallax · depth layers</option>
+          <option value="drift">Drift</option>
+          <option value="draw">Draw lines</option>
+          <option value="parallax">Parallax</option>
         </select>
       </div>
       {params.animationMode !== "none" && (
@@ -585,10 +604,12 @@ export function AnimationSection({
 }
 
 export function CompositionSection({
+  defaultOpen = false,
   params,
   controls,
   update,
 }: {
+  defaultOpen?: boolean;
   params: StyleParams;
   controls: Set<ControlKey>;
   update: ParamsUpdate;
@@ -598,28 +619,7 @@ export function CompositionSection({
   const labelStyleName = `${useId()}-label-style`;
   const aspectId = `${useId()}-aspect`;
   return (
-    <Section title="Composition" defaultOpen={false}>
-      {controls.has("grain") && (
-        <Slider
-          label="Grain"
-          value={params.grain}
-          min={0}
-          max={1}
-          step={0.01}
-          onChange={(v) => update({ grain: v })}
-          tooltip="Adds a film-grain texture overlay"
-        />
-      )}
-      {controls.has("rotation") && (
-        <Slider
-          label="Rotation"
-          value={params.rotation}
-          min={0}
-          max={360}
-          step={1}
-          onChange={(v) => update({ rotation: v })}
-        />
-      )}
+    <Section title="Composition" defaultOpen={defaultOpen}>
       {controls.has("label") && (
         <label htmlFor={labelId} className="flex flex-col gap-1.5 text-[13px] text-ink-muted">
           Label
@@ -637,12 +637,12 @@ export function CompositionSection({
       {controls.has("label") && (
         <fieldset aria-describedby={labelStyleHelpId} className="flex flex-col gap-1.5">
           <legend className="sr-only">Label style</legend>
-          <div className="instrument-label flex items-center gap-1.5 text-ink-muted">
+          <div className="relative flex items-center gap-1.5 text-[13px] text-ink-muted">
             <span aria-hidden="true">Label style</span>
             <InfoDot
               label="Label style"
               tooltipId={labelStyleHelpId}
-              text="Poster renders the label as a letterspaced-caps title block with coordinates and elevation range."
+              text="Poster adds a title, coordinates and the elevation range."
             />
           </div>
           <div className="grid grid-cols-2 overflow-hidden rounded-sm border border-hairline-2">
@@ -686,6 +686,27 @@ export function CompositionSection({
           </select>
         </label>
       )}
+      {controls.has("grain") && (
+        <Slider
+          label="Grain"
+          value={params.grain}
+          min={0}
+          max={1}
+          step={0.01}
+          onChange={(v) => update({ grain: v })}
+          tooltip="Adds a film-grain texture overlay"
+        />
+      )}
+      {controls.has("rotation") && (
+        <Slider
+          label="Rotation"
+          value={params.rotation}
+          min={0}
+          max={360}
+          step={1}
+          onChange={(v) => update({ rotation: v })}
+        />
+      )}
     </Section>
   );
 }
@@ -707,7 +728,13 @@ export function SeedPaletteSection({
 }) {
   const seedId = `${useId()}-seed`;
   return (
-    <Section title="Seed & Palette" defaultOpen={false}>
+    <Section title="Seed & Palette" defaultOpen={false} preview={
+      <span aria-hidden="true" className="flex overflow-hidden rounded-sm border border-hairline">
+        {["background", "foreground", "accent", "water"].map(key => (
+          <span key={key} className="size-4" style={{ background: allPalettes[params.palette]?.[key as keyof Palette] }} />
+        ))}
+      </span>
+    }>
       <div className="flex flex-col gap-1.5 text-[13px] text-ink-muted">
         <label htmlFor={seedId}>Seed</label>
         <div className="flex gap-2">

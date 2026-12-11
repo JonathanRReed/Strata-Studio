@@ -35,7 +35,8 @@ import type {
 } from "../engine/types.ts";
 import { createRequestOperation } from "../data/requestPolicy.ts";
 import { getExportDimensions, getPreviewDimensions, PREVIEW_SIZE } from "./aspect.ts";
-import { buildArtworkInput } from "./renderPipeline.ts";
+import { buildArtworkInput, buildArtworkMeta, getMaskDimensions } from "./renderPipeline.ts";
+import { cropGridToAspect } from "../engine/grid.ts";
 import { classifyError, type AnimationExportStatus, type ExportStatus } from "./status.ts";
 import type { CapabilityMatrix } from "./capabilities.ts";
 import {
@@ -108,6 +109,56 @@ export type PngArtifact = {
 
 function exportGridSize(size: number): number {
   return size >= DETAIL_BUMP_EXPORT_SIZE ? DETAIL_BUMP_GRID_SIZE : PREVIEW_SIZE;
+}
+
+function sameBounds(a: GeoBounds, b: GeoBounds): boolean {
+  return (
+    a.west === b.west &&
+    a.south === b.south &&
+    a.east === b.east &&
+    a.north === b.north
+  );
+}
+
+function buildOrReuseExportInput({
+  grid,
+  features,
+  params,
+  width,
+  height,
+  colophon,
+  previewInput,
+}: {
+  grid: ElevationGrid;
+  features?: GeoFeatureCollection;
+  params: StyleParams;
+  width: number;
+  height: number;
+  colophon: ColophonSpec;
+  previewInput?: ArtworkInput | null;
+}): ArtworkInput {
+  const croppedGrid = cropGridToAspect(grid, width, height);
+  const { maskW, maskH } = getMaskDimensions(width, height);
+  if (
+    features &&
+    previewInput?.masks &&
+    previewInput.features === features &&
+    previewInput.masks.width === maskW &&
+    previewInput.masks.height === maskH &&
+    sameBounds(previewInput.bounds, croppedGrid.bounds)
+  ) {
+    const meta = { ...buildArtworkMeta(croppedGrid), colophon };
+    return {
+      bounds: croppedGrid.bounds,
+      elevationGrid: croppedGrid,
+      features,
+      masks: { ...previewInput.masks, meta },
+      width,
+      height,
+      seed: params.seed,
+    };
+  }
+  return buildArtworkInput({ grid, features, params, width, height, colophon });
 }
 
 function exportFilename(
@@ -246,6 +297,8 @@ export function useExports({
         previewInput &&
         previewInput.width === logical.width &&
         previewInput.height === logical.height &&
+        previewInput.elevationGrid.width === gridDimensions.width &&
+        previewInput.elevationGrid.height === gridDimensions.height &&
         previewInput.seed === params.seed &&
         previewInput.features === currentFeatures &&
         sameColophon(previewInput.masks?.meta?.colophon, colophon)
@@ -269,13 +322,14 @@ export function useExports({
             operationTimeoutMs: STATIC_EXPORT_DEADLINE_MS,
           }));
         throwIfExportAborted(signal);
-        input = buildArtworkInput({
+        input = buildOrReuseExportInput({
           grid,
           features: currentFeatures,
           params,
           width: logical.width,
           height: logical.height,
           colophon,
+          previewInput: reusePreview ? previewInput : null,
         });
       }
       report?.("rendering", `Rendering ${width}×${height} PNG…`);
@@ -363,6 +417,7 @@ export function useExports({
           (phase, note) => {
             if (staticControllerRef.current === controller) setStatus({ phase, note });
           },
+          true,
         );
         operation.throwIfAborted();
         const receipt = startBlobDownload(artifact.blob, artifact.filename);
@@ -412,21 +467,32 @@ export function useExports({
         return;
       }
       const { controller, operation } = beginStaticOperation();
-      setStatus({ phase: "fetching", note: `Fetching terrain for ${width}×${height} SVG…` });
       try {
         requireMapGeometry(currentFeatures);
-        const grid = await fetchTerrain(bounds, gridDimensions, operation.signal, {
-          operationTimeoutMs: STATIC_EXPORT_DEADLINE_MS,
-        });
+        const matchingPreviewGrid =
+          terrainGrid &&
+          terrainGrid.width === gridDimensions.width &&
+          terrainGrid.height === gridDimensions.height
+            ? terrainGrid
+            : null;
+        if (!matchingPreviewGrid) {
+          setStatus({ phase: "fetching", note: `Fetching terrain for ${width}×${height} SVG…` });
+        }
+        const grid =
+          matchingPreviewGrid ??
+          (await fetchTerrain(bounds, gridDimensions, operation.signal, {
+            operationTimeoutMs: STATIC_EXPORT_DEADLINE_MS,
+          }));
         operation.throwIfAborted();
         setStatus({ phase: "rendering", note: `Rendering ${width}×${height} SVG…` });
-        const input = buildArtworkInput({
+        const input = buildOrReuseExportInput({
           grid,
           features: currentFeatures,
           params,
           width: logical.width,
           height: logical.height,
           colophon,
+          previewInput,
         });
         await ensurePosterFonts(operation.signal);
         let svg = renderStyleSvg(styleId, input, params, allPalettes, params.transparent, { width, height });
@@ -473,7 +539,9 @@ export function useExports({
       currentFeatures,
       holdStatus,
       params,
+      previewInput,
       styleId,
+      terrainGrid,
       trackReceipt,
     ],
   );
@@ -559,14 +627,25 @@ export function useExports({
         timeoutMs: ANIMATION_EXPORT_DEADLINE_MS,
         label: "Animation export",
       });
-      setAnimationStatus({ phase: "exporting", progress: 0, note: "Fetching terrain…" });
+      setAnimationStatus({ phase: "exporting", progress: 0, note: "Preparing animation…" });
       try {
         requireMapGeometry(currentFeatures);
-        const grid = await fetchTerrain(bounds, previewDimensions, operation.signal, {
-          operationTimeoutMs: STATIC_EXPORT_DEADLINE_MS,
-        });
+        const matchingPreviewGrid =
+          terrainGrid &&
+          terrainGrid.width === previewDimensions.width &&
+          terrainGrid.height === previewDimensions.height
+            ? terrainGrid
+            : null;
+        if (!matchingPreviewGrid) {
+          setAnimationStatus({ phase: "exporting", progress: 0, note: "Fetching terrain…" });
+        }
+        const grid =
+          matchingPreviewGrid ??
+          (await fetchTerrain(bounds, previewDimensions, operation.signal, {
+            operationTimeoutMs: STATIC_EXPORT_DEADLINE_MS,
+          }));
         operation.throwIfAborted();
-        const input = buildArtworkInput({
+        const input = buildOrReuseExportInput({
           grid,
           features: currentFeatures,
           params,
@@ -574,6 +653,7 @@ export function useExports({
           height,
           // Animation frames are 512 px: the compact colophon.
           colophon: { ...colophon, compact: true },
+          previewInput,
         });
         const onProgress: ExportProgress = (progress, note) => {
           if (
@@ -625,7 +705,9 @@ export function useExports({
       currentFeatures,
       holdStatus,
       params,
+      previewInput,
       styleId,
+      terrainGrid,
       trackReceipt,
     ],
   );

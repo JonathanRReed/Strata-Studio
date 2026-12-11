@@ -6,18 +6,19 @@ import type {
   ArtworkInput,
   ElevationGrid,
   FeatureMasks,
+  Palette,
   StyleParams,
 } from "../engine/types.ts";
 
 /** Default thumbnail edge length in pixels (thumbnails are always square). */
-export const THUMBNAIL_SIZE = 96;
+export const THUMBNAIL_SIZE = 192;
 
 /**
  * Logical space every thumbnail is COMPOSED in, independent of the pixel size
  * it is rasterized to.
  *
  * This must equal the preview's logical size. `spacing` and `lineWidth` are
- * absolute logical values, so composing a thumbnail in its own 96-unit space
+ * absolute logical values, so composing a thumbnail in a 96-unit space
  * (as this module used to) changed two things at once: `spacing` yielded ~5×
  * fewer lines, and a 1.2-unit stroke covered 1.25% of the frame instead of
  * 0.23% — over five times its true relative weight. Dense line styles
@@ -34,7 +35,7 @@ export const THUMBNAIL_CACHE_CAP = 64;
 
 /**
  * Params forced for every thumbnail render, overriding whatever the item
- * specifies. Thumbnails skip everything expensive or irrelevant at 96 px:
+ * specifies. Thumbnails skip everything expensive or irrelevant at small sizes:
  * grain off, no animation, no label, square aspect, opaque background.
  * `thumbnailKey` applies the same overrides, so params that differ only in
  * these fields share one cache entry.
@@ -133,6 +134,7 @@ function gridToken(grid: ElevationGrid | undefined): string {
 }
 
 /** Sample-feature masks are static per size, so rasterize them only once. */
+const SAMPLE_MASK_SIZE = 256;
 const sampleMaskCache = new Map<number, FeatureMasks>();
 
 function getSampleMasks(size: number): FeatureMasks {
@@ -163,10 +165,11 @@ export function renderThumbnail(
   params: StyleParams,
   size: number = THUMBNAIL_SIZE,
   gridOverride?: ElevationGrid,
+  palette?: Palette,
 ): HTMLCanvasElement | null {
   if (typeof document === "undefined") return null;
 
-  const key = `${thumbnailKey(styleId, params)}|size:${size}|grid:${gridToken(gridOverride)}`;
+  const key = `${thumbnailKey(styleId, params)}|size:${size}|grid:${gridToken(gridOverride)}|palette:${JSON.stringify(palette)}`;
   const cached = thumbnailCache.get(key);
   if (cached) return cached;
 
@@ -180,7 +183,7 @@ export function renderThumbnail(
     bounds: grid.bounds,
     elevationGrid: grid,
     features: gridOverride ? undefined : sampleFeatures,
-    masks: gridOverride ? undefined : getSampleMasks(logical),
+    masks: gridOverride ? undefined : getSampleMasks(SAMPLE_MASK_SIZE),
     width: logical,
     height: logical,
     seed: effective.seed,
@@ -192,7 +195,7 @@ export function renderThumbnail(
   const ctx = canvas.getContext("2d");
   if (!ctx) return null;
 
-  renderStyleCanvas(styleId, ctx, input, effective);
+  renderStyleCanvas(styleId, ctx, input, effective, palette ? { [effective.palette]: palette } : undefined);
   thumbnailCache.set(key, canvas);
   return canvas;
 }
