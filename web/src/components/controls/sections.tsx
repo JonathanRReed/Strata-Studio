@@ -835,6 +835,14 @@ export function DataSection() {
         </a>{" "}
         · USGS, NASA SRTM.
       </p>
+      <a
+        href="https://jonathanrreed.com/"
+        target="_blank"
+        rel="author noopener noreferrer"
+        className="flex min-h-11 self-start items-center text-[12px] text-ink-muted underline decoration-hairline-2 underline-offset-2 transition-colors hover:text-ink"
+      >
+        Built by Jonathan R. Reed
+      </a>
       <button
         type="button"
         onClick={handleClear}
