@@ -1,10 +1,10 @@
 # AGENTS.md
 
-## Values & Defaults
+## Project
 
-Strata Studio is a static app on Cloudflare Pages plus a separate proxy Worker. All terrain and map geometry goes through the proxy, never direct to AWS or Overpass. CI and local verification use the reserved `.example` fixture origins. Treat this file as strong defaults. If two instructions conflict, or a change would break one of the rules below, stop and ask for human sign-off before proceeding.
+Strata Studio is a static app on Cloudflare Pages plus a separate proxy Worker. All terrain and map geometry goes through the proxy, never direct to AWS or Overpass. CI and local verification use the reserved `.example` fixture origins.
 
-## Verification Loop
+## Verification
 
 Before completing runtime or launch work, run these and fix all errors before reporting back:
 
@@ -13,7 +13,7 @@ Before completing runtime or launch work, run these and fix all errors before re
 - Audit: `bun run audit`
 - APNG bundle, after the gate builds `web/dist`: `node --test scripts/apng-bundle-regression.mjs`
 
-## Failure-Mode Ledger
+## Project rules
 
 ### Packages and builds
 
@@ -53,9 +53,9 @@ Do not commit, push, deploy, or modify Cloudflare resources unless the user expl
 
 The static site is the existing Cloudflare Pages project `strata-studio`. Do not add `web/wrangler.jsonc` or a static-assets Worker. The proxy stays a separate Worker with `cache.enabled`.
 
-## Workflows (Load on Demand)
+## References
 
-Do not guess multi-step procedures. Read the matching file before executing:
+Read the relevant guide:
 
 - Deploy: `.agents/skills/deploy/SKILL.md`
 - Runtime verification of the built launch flow: `.claude/skills/verify/SKILL.md`
