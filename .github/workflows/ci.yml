@@ -83,7 +83,12 @@ jobs:
           retention-days: 3
 
   chromium-smoke:
-    name: Chromium launch smoke
+    name: Chromium launch smoke (${{ matrix.shard }}/${{ strategy.job-total }})
+    # Playwright deals the tests out over the shards: together, every test once.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     needs: verify
     runs-on: ubuntu-latest
     container:
@@ -119,7 +124,7 @@ jobs:
           path: web/dist
 
       - name: Run launch smoke tests
-        run: bun run test:launch:built
+        run: bun run test:launch:built --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           HOME: /root
 
@@ -127,7 +132,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-chromium-diagnostics
+          name: playwright-chromium-${{ matrix.shard }}-diagnostics
           path: |
             playwright-report
             test-results
@@ -135,11 +140,12 @@ jobs:
           retention-days: 7
 
   broad-launch:
-    name: Browser coverage (${{ matrix.browser }})
+    name: Browser coverage (${{ matrix.browser }} ${{ matrix.shard }}/3)
     strategy:
       fail-fast: false
       matrix:
         browser: [firefox, webkit]
+        shard: [1, 2, 3]
     # Map decoding and compositing must pass all engines before merging.
     needs: verify
     runs-on: ubuntu-latest
@@ -176,12 +182,12 @@ jobs:
           path: web/dist
 
       - name: Run ${{ matrix.browser }} launch smoke
-        run: bun run playwright test --project=${{ matrix.browser }} --grep @smoke
+        run: bun run playwright test --project=${{ matrix.browser }} --grep @smoke --shard=${{ matrix.shard }}/3
         env:
           HOME: /root
 
       - name: Run Chromium accessibility gate
-        if: matrix.browser == 'firefox'
+        if: matrix.browser == 'firefox' && matrix.shard == 1
         run: bun run test:launch:a11y
         env:
           HOME: /root
@@ -190,7 +196,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-${{ matrix.browser }}-diagnostics
+          name: playwright-${{ matrix.browser }}-${{ matrix.shard }}-diagnostics
           path: |
             playwright-report
             test-results
