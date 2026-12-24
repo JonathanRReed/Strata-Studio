@@ -140,12 +140,20 @@ jobs:
           retention-days: 7
 
   broad-launch:
-    name: Browser coverage (${{ matrix.browser }} ${{ matrix.shard }}/3)
+    name: Browser coverage (${{ matrix.browser }} ${{ matrix.shard }})
+    # WebKit is the slowest engine, so its tests get more machines.
     strategy:
       fail-fast: false
       matrix:
-        browser: [firefox, webkit]
-        shard: [1, 2, 3]
+        include:
+          - { browser: firefox, shard: 1/3 }
+          - { browser: firefox, shard: 2/3 }
+          - { browser: firefox, shard: 3/3 }
+          - { browser: webkit, shard: 1/5 }
+          - { browser: webkit, shard: 2/5 }
+          - { browser: webkit, shard: 3/5 }
+          - { browser: webkit, shard: 4/5 }
+          - { browser: webkit, shard: 5/5 }
     # Map decoding and compositing must pass all engines before merging.
     needs: verify
     runs-on: ubuntu-latest
@@ -182,12 +190,12 @@ jobs:
           path: web/dist
 
       - name: Run ${{ matrix.browser }} launch smoke
-        run: bun run playwright test --project=${{ matrix.browser }} --grep @smoke --shard=${{ matrix.shard }}/3
+        run: bun run playwright test --project=${{ matrix.browser }} --grep @smoke --shard=${{ matrix.shard }}
         env:
           HOME: /root
 
       - name: Run Chromium accessibility gate
-        if: matrix.browser == 'firefox' && matrix.shard == 1
+        if: matrix.browser == 'firefox' && matrix.shard == '1/3'
         run: bun run test:launch:a11y
         env:
           HOME: /root
@@ -196,7 +204,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-${{ matrix.browser }}-${{ matrix.shard }}-diagnostics
+          name: playwright-${{ matrix.browser }}-${{ strategy.job-index }}-diagnostics
           path: |
             playwright-report
             test-results
