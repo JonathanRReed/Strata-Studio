@@ -41,7 +41,7 @@
     "react-test-renderer": "19.2.9",
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.3",
-    "vite": "8.3.5"
+    "vite": "8.3.7"
   },
   "patchedDependencies": {
     "upng-js@2.1.0": "patches/upng-js@2.1.0.patch"
