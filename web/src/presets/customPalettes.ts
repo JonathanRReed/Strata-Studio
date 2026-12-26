@@ -61,31 +61,42 @@ export function deterministicCustomPaletteId(palette: Palette): string {
   return `custom-${(hash >>> 0).toString(16).padStart(8, "0")}`;
 }
 
+function readPaletteMap(): Record<string, unknown> {
+  const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("Invalid palette library");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+function validatedPalettes(map: Record<string, unknown>): Record<string, CustomPaletteEntry> {
+  const result: Record<string, CustomPaletteEntry> = {};
+  for (const [key, value] of Object.entries(map)) {
+    if (!isCustomPaletteId(key)) continue;
+    const entry = validateCustomPaletteEntry(value);
+    if (entry) result[key] = entry;
+  }
+  return result;
+}
+
 export function loadCustomPalettes(): Record<string, CustomPaletteEntry> {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as unknown;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-
-    const result: Record<string, CustomPaletteEntry> = {};
-    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!isCustomPaletteId(key)) continue;
-      const entry = validateCustomPaletteEntry(value);
-      if (entry) result[key] = entry;
-    }
-    return result;
+    return validatedPalettes(readPaletteMap());
   } catch {
     return {};
   }
 }
 
-export function saveCustomPalettes(map: Record<string, CustomPaletteEntry>): boolean {
+export function updateCustomPalette(id: string, entry: CustomPaletteEntry | null) {
   try {
+    // Read at the time of the edit. Preserve other tabs' entries as stored.
+    const map = readPaletteMap();
+    if (entry) map[id] = entry;
+    else delete map[id];
     localStorage.setItem(STORAGE_KEY, JSON.stringify(map));
-    return true;
+    return validatedPalettes(map);
   } catch {
-    return false;
+    return null;
   }
 }
 

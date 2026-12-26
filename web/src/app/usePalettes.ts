@@ -3,18 +3,16 @@ import type { Palette } from "../engine/types.ts";
 import { palettes, paletteNames } from "../presets/palettes.ts";
 import {
   loadCustomPalettes,
-  saveCustomPalettes,
+  updateCustomPalette,
   type CustomPaletteEntry,
 } from "../presets/customPalettes.ts";
 
 /** Built-in palettes merged with localStorage-persisted and shared custom palettes. */
 export function usePalettes(initialPalette?: { id: string; entry: CustomPaletteEntry } | null) {
   const [customPalettes, setCustomPalettes] = useState<Record<string, CustomPaletteEntry>>(() => {
-    const stored = loadCustomPalettes();
-    if (!initialPalette) return stored;
-    const next = { ...stored, [initialPalette.id]: initialPalette.entry };
-    saveCustomPalettes(next);
-    return next;
+    if (!initialPalette) return loadCustomPalettes();
+    const { id, entry } = initialPalette;
+    return updateCustomPalette(id, entry) ?? { ...loadCustomPalettes(), [id]: entry };
   });
 
   const allPalettes = useMemo<Record<string, Palette>>(
@@ -33,42 +31,35 @@ export function usePalettes(initialPalette?: { id: string; entry: CustomPaletteE
     [customPalettes],
   );
 
-  const savePalette = useCallback((id: string, name: string, palette: Palette) => {
+  const changePalette = useCallback((id: string, entry: CustomPaletteEntry | null) => {
+    const saved = updateCustomPalette(id, entry);
+    if (saved) {
+      setCustomPalettes(saved);
+      return;
+    }
+    console.warn("Failed to update custom palettes in localStorage.");
     setCustomPalettes((prev) => {
-      const next = { ...prev, [id]: { name, palette } };
-      if (!saveCustomPalettes(next)) {
-        console.warn("Failed to save custom palette to localStorage (storage may be full or disabled).");
-      }
+      const next = { ...prev };
+      if (entry) next[id] = entry;
+      else delete next[id];
       return next;
     });
   }, []);
 
-  const installPalette = useCallback((id: string, entry: CustomPaletteEntry) => {
-    setCustomPalettes((prev) => {
-      const next = { ...prev, [id]: entry };
-      if (!saveCustomPalettes(next)) {
-        console.warn("Failed to persist imported custom palette to localStorage.");
-      }
-      return next;
-    });
-  }, []);
+  const savePalette = useCallback((id: string, name: string, palette: Palette) => {
+    changePalette(id, { name, palette });
+  }, [changePalette]);
 
   const deletePalette = useCallback((id: string) => {
-    setCustomPalettes((prev) => {
-      const { [id]: _, ...next } = prev;
-      if (!saveCustomPalettes(next)) {
-        console.warn("Failed to update localStorage after deleting custom palette.");
-      }
-      return next;
-    });
-  }, []);
+    changePalette(id, null);
+  }, [changePalette]);
 
   return {
     allPalettes,
     allPaletteNames,
     customPalettes,
     savePalette,
-    installPalette,
+    installPalette: changePalette,
     deletePalette,
   };
 }
