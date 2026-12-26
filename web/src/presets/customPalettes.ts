@@ -62,11 +62,18 @@ export function deterministicCustomPaletteId(palette: Palette): string {
 }
 
 function readPaletteMap(): Record<string, unknown> {
-  const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? "{}");
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    throw new Error("Invalid palette library");
+  // A refused read must stop the write. Malformed content can be replaced.
+  const raw = localStorage.getItem(STORAGE_KEY);
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    return {};
   }
-  return parsed as Record<string, unknown>;
+  return {};
 }
 
 function validatedPalettes(map: Record<string, unknown>): Record<string, CustomPaletteEntry> {
